@@ -204,21 +204,18 @@ class UpdateService extends ChangeNotifier {
       }
 
       final scriptPath = '$tempDir${Platform.pathSeparator}apply_update.bat';
+      final vbsPath = '$tempDir${Platform.pathSeparator}apply_update.vbs';
       final exeName = Platform.resolvedExecutable.split(Platform.pathSeparator).last;
       final exePath = '$appDir\\$exeName';
 
       final script = '''@echo off
 chcp 65001 >nul
-echo Applying update...
-
-:: Wait for the app to fully exit (up to 30 seconds)
 set WAITED=0
 :waitloop
 tasklist /fi "imagename eq $exeName" 2>nul | find "$exeName" >nul
 if not errorlevel 1 (
   set /a WAITED+=1
   if %WAITED% GEQ 30 (
-    echo App did not exit in time, forcing...
     taskkill /f /im "$exeName" >nul 2>&1
     timeout /t 2 /nobreak >nul
     goto copyfiles
@@ -228,23 +225,21 @@ if not errorlevel 1 (
 )
 
 :copyfiles
-echo Copying files...
 xcopy "$sourceDir\\*" "$appDir\\" /e /y /q
-
-echo Cleaning up...
 rd /s /q "$extractDir" 2>nul
 del "$zipPath" 2>nul
-
-echo Starting application...
-start "" "$exePath"
-
-:: Schedule self-delete in a detached window so the updater console exits
-:: immediately. Doing it synchronously would block this batch (keeping the
-:: updater window alive for 2s) AND deleting the running .bat would make
-:: cmd fail with "The batch file cannot be found." when reading the next line.
-start "" /min cmd /c "timeout /t 2 /nobreak >nul & del \"%~f0\""
-exit /b
+del "$vbsPath" 2>nul
+start "" /d "$appDir" "$exePath"
+(goto) 2>nul & del "%~f0"
 ''';
+      final vbs = 'Set sh = CreateObject("WScript.Shell")\r\n'
+          'sh.Run """$scriptPath""", 0, False\r\n';
+      final vbsBytes = <int>[0xFF, 0xFE];
+      for (final unit in vbs.codeUnits) {
+        vbsBytes.add(unit & 0xFF);
+        vbsBytes.add((unit >> 8) & 0xFF);
+      }
+      await File(vbsPath).writeAsBytes(vbsBytes);
       await File(scriptPath).writeAsString(script);
 
       try {
@@ -254,11 +249,12 @@ exit /b
 
       await Future.delayed(const Duration(milliseconds: 500));
 
+      final systemRoot = Platform.environment['SystemRoot'] ?? r'C:\Windows';
       await Process.start(
-        'cmd',
-        ['/c', 'start', '/min', '', scriptPath],
+        '$systemRoot\\System32\\wscript.exe',
+        ['//nologo', vbsPath],
         mode: ProcessStartMode.detached,
-        runInShell: true,
+        runInShell: false,
       );
 
       exit(0);
