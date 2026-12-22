@@ -47,6 +47,11 @@ jobs:
           flutter-version: '3.44.1'
           channel: 'stable'
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
       - name: Install dependencies
         run: flutter pub get
 
