@@ -7,6 +7,7 @@ import 'api_openapi.dart';
 import 'api_protocol.dart';
 import 'api_schema.dart';
 import 'api_token.dart';
+import '../local_storage.dart';
 
 class ApiServer {
   ApiServer({required this.registry, this.port = 9876});
@@ -15,6 +16,7 @@ class ApiServer {
   int port;
 
   HttpServer? _server;
+  final List<int> _requestTimes = [];
 
   bool get isRunning => _server != null;
 
@@ -97,6 +99,25 @@ class ApiServer {
       return;
     }
 
+    final readOnly = LocalStorage.instance.getBool('api_read_only') ?? false;
+    final rateLimit = LocalStorage.instance.getInt('api_rate_limit') ?? 0;
+    if (rateLimit > 0) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      _requestTimes.removeWhere((t) => now - t > 60000);
+      if (_requestTimes.length >= rateLimit) {
+        await _send(request, 429, {
+          'ok': false,
+          'error': {
+            'code': 'rate_limited',
+            'message': '请求过于频繁，每分钟最多 $rateLimit 次',
+          },
+        });
+        return;
+      }
+      _requestTimes.add(now);
+    }
+    registry.allow = (action) => !readOnly || action.readOnly;
+
     try {
       if (path == '/mcp') {
         if (request.method != 'POST') {
@@ -162,6 +183,7 @@ class ApiServer {
         'not_found' => 404,
         'conflict' => 409,
         'unsupported' => 501,
+        'forbidden' => 403,
         _ => 400,
       };
       await _send(request, status, {'ok': false, 'error': e.toJson()});

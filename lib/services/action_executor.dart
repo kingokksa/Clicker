@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/services.dart';
+
 import '../models/automation_action.dart';
 import '../models/clicker_config.dart';
 import '../models/execution_config.dart';
@@ -10,6 +12,8 @@ import 'platform/platform_input.dart';
 import 'platform/windows_input.dart';
 import 'plugin/plugin_manager.dart';
 import 'sound_service.dart';
+import 'vision_service.dart';
+import 'vision_template_store.dart';
 
 enum ExecutionStatus { idle, running, paused }
 
@@ -35,6 +39,11 @@ class ActionExecutor {
 
   ExecutionStatus _status = ExecutionStatus.idle;
   Completer<void>? _pauseCompleter;
+  bool debugMode = false;
+  bool _debugStepOnce = false;
+  Completer<void>? _debugWait;
+  final Set<int> debugBreakpoints = {};
+  void Function(int index, Map<String, String> vars)? onDebugState;
   final Set<String> _activeLabels = {};
 
   int _steps = 0;
@@ -53,6 +62,36 @@ class ActionExecutor {
   void Function(int index, int total)? onProgress;
   void Function(String message)? onLog;
   void Function(String message)? onError;
+
+  Future<void> _debugGate(int index, _RunState state) async {
+    if (!debugMode) return;
+    onDebugState?.call(index, Map<String, String>.from(state.variables));
+    if (!_debugStepOnce && !debugBreakpoints.contains(index)) return;
+    _debugStepOnce = false;
+    _debugWait = Completer<void>();
+    _setStatus(ExecutionStatus.paused);
+    await _debugWait!.future;
+    _debugWait = null;
+    if (_status != ExecutionStatus.idle) {
+      _setStatus(ExecutionStatus.running);
+    }
+  }
+
+  void debugStart() {
+    _debugStepOnce = true;
+  }
+
+  void debugStep() {
+    _debugStepOnce = true;
+    final wait = _debugWait;
+    if (wait != null && !wait.isCompleted) wait.complete();
+  }
+
+  void debugContinue() {
+    _debugStepOnce = false;
+    final wait = _debugWait;
+    if (wait != null && !wait.isCompleted) wait.complete();
+  }
 
   ClickerConfig? Function()? getConfig;
   Future<void> Function()? doStartClicker;
@@ -144,6 +183,9 @@ class ActionExecutor {
         await _waitResume();
         if (_status == ExecutionStatus.idle) return;
       }
+
+      await _debugGate(i, state);
+      if (_status == ExecutionStatus.idle) return;
 
       onProgress?.call(i + 1, actions.length);
       final action = actions[i];
@@ -483,7 +525,183 @@ class ActionExecutor {
       case ActionKind.stopAll:
         await doStopAll?.call();
         break;
+
+      case ActionKind.assertCond:
+        final cond = _conditionOf(action);
+        final passed = cond == null ? true : await _evaluate(cond, state);
+        if (!passed) {
+          final message = action.stringParam('message');
+          onError?.call(message.isEmpty ? '断言失败' : message);
+          stop();
+        }
+        break;
+
+      case ActionKind.clickImage:
+        await _clickImage(action, state, depth);
+        break;
+
+      case ActionKind.clickText:
+        await _clickText(action, state, depth);
+        break;
+
+      case ActionKind.clickElement:
+        await _clickElement(action, state, depth);
+        break;
     }
+  }
+
+  Future<void> _clickAt(int x, int y, _RunState state, int depth) async {
+    final point = _offset(x, y);
+    await _input.mouseClick(x: point.$1, y: point.$2, button: 'left');
+  }
+
+  Future<void> _clickImage(
+      AutomationAction action, _RunState state, int depth) async {
+    final name = action.stringParam('name');
+    final timeoutMs = action.intParam('timeoutMs', 5000);
+    final intervalMs = action.intParam('intervalMs', 200);
+    final threshold = action.doubleParam('threshold');
+    final offsetX = action.intParam('offsetX');
+    final offsetY = action.intParam('offsetY');
+    final templates = await VisionTemplateStore.instance.loadAll();
+    VisionTemplate? template;
+    for (final t in templates) {
+      if (t.name == name) {
+        template = t;
+        break;
+      }
+    }
+    if (template == null) {
+      for (final t in templates) {
+        if (t.name.contains(name)) {
+          template = t;
+          break;
+        }
+      }
+    }
+    if (template == null) {
+      onError?.call('未找到模板：$name');
+      stop();
+      return;
+    }
+    final vision = VisionService.instance;
+    final size = await vision.getScreenSize();
+    final width = size?.width ?? 1920;
+    final height = size?.height ?? 1080;
+    final sw = Stopwatch()..start();
+    while (_status != ExecutionStatus.idle) {
+      final match = await vision.findImage(
+        regionX: 0,
+        regionY: 0,
+        regionW: width,
+        regionH: height,
+        template: TemplateData(
+            pixels: template.pixels,
+            width: template.width,
+            height: template.height),
+        threshold: threshold > 0 ? threshold : template.threshold,
+      );
+      if (match != null) {
+        await _clickAt(match.centerX + offsetX, match.centerY + offsetY, state, depth);
+        return;
+      }
+      if (sw.elapsedMilliseconds >= timeoutMs) break;
+      await _interruptibleDelay(intervalMs);
+    }
+    if (_status != ExecutionStatus.idle) {
+      onError?.call('未找到图像：$name');
+      stop();
+    }
+  }
+
+  Future<void> _clickText(
+      AutomationAction action, _RunState state, int depth) async {
+    final text = action.stringParam('text');
+    final timeoutMs = action.intParam('timeoutMs', 5000);
+    final intervalMs = action.intParam('intervalMs', 200);
+    if (text.isEmpty) {
+      onError?.call('click_text 缺少文本');
+      stop();
+      return;
+    }
+    final vision = VisionService.instance;
+    final size = await vision.getScreenSize();
+    final width = size?.width ?? 1920;
+    final height = size?.height ?? 1080;
+    final sw = Stopwatch()..start();
+    while (_status != ExecutionStatus.idle) {
+      final lines = await vision.ocrLines(
+        x: 0,
+        y: 0,
+        w: width,
+        h: height,
+        language: 'zh-Hans-CN',
+      );
+      for (final line in lines) {
+        if (!line.text.contains(text)) continue;
+        final cx = line.width > 0 ? line.x + line.width ~/ 2 : line.x;
+        final cy = line.height > 0 ? line.y + line.height ~/ 2 : line.y;
+        await _clickAt(cx, cy, state, depth);
+        return;
+      }
+      if (sw.elapsedMilliseconds >= timeoutMs) break;
+      await _interruptibleDelay(intervalMs);
+    }
+    if (_status != ExecutionStatus.idle) {
+      onError?.call('未找到文本：$text');
+      stop();
+    }
+  }
+
+  Future<void> _clickElement(
+      AutomationAction action, _RunState state, int depth) async {
+    final name = action.stringParam('name');
+    final timeoutMs = action.intParam('timeoutMs', 5000);
+    if (name.isEmpty) {
+      onError?.call('click_element 缺少名称');
+      stop();
+      return;
+    }
+    if (Platform.isAndroid) {
+      const channel = MethodChannel('com.clicker.pro/platform');
+      final sw = Stopwatch()..start();
+      while (_status != ExecutionStatus.idle) {
+        try {
+          final res = await channel.invokeMethod<List>('findNode', {'query': name});
+          if (res != null && res.length >= 2) {
+            await _clickAt(
+              (res[0] as num).toInt(),
+              (res[1] as num).toInt(),
+              state,
+              depth,
+            );
+            return;
+          }
+        } catch (_) {}
+        if (sw.elapsedMilliseconds >= timeoutMs) break;
+        await _interruptibleDelay(200);
+      }
+      if (_status != ExecutionStatus.idle) {
+        onError?.call('未找到控件：$name');
+        stop();
+      }
+      return;
+    }
+    if (!Platform.isWindows) {
+      onError?.call('控件选择仅支持 Windows 和 Android');
+      stop();
+      return;
+    }
+    final element = await VisionService.instance.waitForElement(
+      name: name,
+      timeout: Duration(milliseconds: timeoutMs),
+    );
+    if (element == null) {
+      onError?.call('未找到控件：$name');
+      stop();
+      return;
+    }
+    await _clickAt(element.centerX, element.centerY, state, depth);
   }
 
   (int, int) _offset(int x, int y) {
@@ -575,6 +793,9 @@ class ActionExecutor {
     _setStatus(ExecutionStatus.idle);
     _pauseCompleter?.complete();
     _pauseCompleter = null;
+    final wait = _debugWait;
+    if (wait != null && !wait.isCompleted) wait.complete();
+    _debugWait = null;
   }
 
   void _finish() {

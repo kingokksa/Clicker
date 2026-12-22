@@ -1,0 +1,14 @@
+{
+  "id": "hello_plugin",
+  "name": "示例插件",
+  "version": "1.0.0",
+  "author": "Clicker",
+  "description": "原生插件模板",
+  "category": "extension",
+  "platforms": ["windows"],
+  "type": "native",
+  "entry": {"windows": "hello_plugin.dll"},
+  "permissions": [],
+  "activationEvents": ["manual"],
+  "minAppVersion": 1
+}

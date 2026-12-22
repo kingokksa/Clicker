@@ -367,6 +367,14 @@ class _PluginPageState extends State<PluginPage> {
     final isSupported = entry.supportsCurrentPlatform;
     final isInstalled = entry.isInstalled;
     final isEnabled = entry.isEnabled;
+    final installed = PluginManager.instance.installedPlugins
+        .where((p) => p.id == entry.id)
+        .toList();
+    final installedVersion =
+        installed.isEmpty ? null : installed.first.manifest.version;
+    final hasUpdate = isInstalled &&
+        installedVersion != null &&
+        installedVersion != entry.version;
 
     final cardBg = FluentTheme.of(context).resources.cardBackgroundFillColorDefault;
     final disabledColor = FluentTheme.of(context).resources.textFillColorDisabled;
@@ -415,6 +423,21 @@ class _PluginPageState extends State<PluginPage> {
                 padding: const EdgeInsets.only(right: 3),
                 child: _platformBadge(p, p == currentPluginPlatform, isDark),
               )),
+              if (hasUpdate) ...[
+                const SizedBox(width: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  child: Text('可更新',
+                      style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w600,
+                          color: accent)),
+                ),
+              ],
               if (!isSupported) ...[
                 const SizedBox(width: 4),
                 Container(

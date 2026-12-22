@@ -267,6 +267,15 @@ class PluginManager extends ChangeNotifier
       return desc?.isActive ?? false;
     }
     if (!desc.manifest.supportsCurrentPlatform) return false;
+    for (final dep in desc.manifest.dependencies) {
+      final target = _plugins[dep];
+      if (target == null || !target.isActive) {
+        desc.errorMessage = '缺少依赖插件：$dep';
+        desc._setState(PluginState.error);
+        notifyListeners();
+        return false;
+      }
+    }
 
     desc._setState(PluginState.activating);
     notifyListeners();

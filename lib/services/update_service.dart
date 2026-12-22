@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:window_manager/window_manager.dart';
 import 'app_paths.dart';
@@ -20,6 +21,7 @@ class UpdateService extends ChangeNotifier {
   String _currentVersion = '';
   String _latestVersion = '';
   String _downloadUrl = '';
+  String _checksumUrl = '';
   String _releaseNotes = '';
   bool _checking = false;
   bool _downloading = false;
@@ -108,6 +110,14 @@ class UpdateService extends ChangeNotifier {
         }
       }
       _downloadUrl = targetUrl ?? '';
+      _checksumUrl = '';
+      for (final asset in assets) {
+        final name = (asset['name'] as String?)?.toLowerCase() ?? '';
+        if (name.contains('checksum') || name.contains('sha256')) {
+          _checksumUrl = asset['browser_download_url'] as String? ?? '';
+          break;
+        }
+      }
 
       _updateAvailable = _latestVersion.isNotEmpty &&
           _compareVersions(_latestVersion, _currentVersion) > 0;
@@ -137,6 +147,33 @@ class UpdateService extends ChangeNotifier {
       }
     } catch (_) {}
     return false;
+  }
+
+  Future<bool> _verifyChecksum(
+      String filePath, String downloadUrl, String checksumUrl) async {
+    try {
+      final response = await http
+          .get(Uri.parse(checksumUrl))
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) return false;
+      final fileName = Uri.parse(downloadUrl).pathSegments.last;
+      String? expected;
+      for (final line in const LineSplitter().convert(response.body)) {
+        final parts = line.trim().split(RegExp(r'\s+'));
+        if (parts.length < 2) continue;
+        final name = parts.last.replaceAll('*', '');
+        if (name == fileName) {
+          expected = parts.first.toLowerCase();
+          break;
+        }
+      }
+      if (expected == null) return false;
+      final bytes = await File(filePath).readAsBytes();
+      final actual = crypto.sha256.convert(bytes).toString();
+      return actual == expected;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<bool> downloadAndInstall() async {
@@ -175,6 +212,19 @@ class UpdateService extends ChangeNotifier {
         notifyListeners();
       }
       await sink.close();
+
+      if (_checksumUrl.isNotEmpty) {
+        final valid = await _verifyChecksum(zipPath, _downloadUrl, _checksumUrl);
+        if (!valid) {
+          _updateError = '更新包校验失败';
+          _downloading = false;
+          notifyListeners();
+          try {
+            await File(zipPath).delete();
+          } catch (_) {}
+          return false;
+        }
+      }
 
       _downloadProgress = 1.0;
       notifyListeners();
@@ -225,7 +275,15 @@ if not errorlevel 1 (
 )
 
 :copyfiles
-xcopy "$sourceDir\\*" "$appDir\\" /e /y /q
+rd /s /q "$tempDir\\update_backup" 2>nul
+xcopy "$appDir\\*" "$tempDir\\update_backup\\" /e /y /q >nul 2>nul
+xcopy "$sourceDir\\*" "$appDir\\" /e /y /q >nul 2>nul
+if errorlevel 1 (
+  xcopy "$tempDir\\update_backup\\*" "$appDir\\" /e /y /q >nul 2>nul
+  goto cleanup
+)
+rd /s /q "$tempDir\\update_backup" 2>nul
+:cleanup
 rd /s /q "$extractDir" 2>nul
 del "$zipPath" 2>nul
 del "$vbsPath" 2>nul

@@ -53,6 +53,11 @@ class NavigationConfig {
   double stuckThreshold;
   int stuckFrames;
   int detourMs;
+  double pidKi;
+  double pidKd;
+  String detourJumpKey;
+  String detourBackKey;
+  String deathKeywords;
   int sigIntervalMs;
 
   NavigationConfig({
@@ -99,6 +104,11 @@ class NavigationConfig {
     this.stuckThreshold = 6,
     this.stuckFrames = 5,
     this.detourMs = 600,
+    this.pidKi = 0,
+    this.pidKd = 0,
+    this.detourJumpKey = '',
+    this.detourBackKey = '',
+    this.deathKeywords = '',
     this.sigIntervalMs = 200,
   });
 
@@ -146,6 +156,11 @@ class NavigationConfig {
         'stuckThreshold': stuckThreshold,
         'stuckFrames': stuckFrames,
         'detourMs': detourMs,
+        'pidKi': pidKi,
+        'pidKd': pidKd,
+        'detourJumpKey': detourJumpKey,
+        'detourBackKey': detourBackKey,
+        'deathKeywords': deathKeywords,
         'sigIntervalMs': sigIntervalMs,
       };
 
@@ -197,6 +212,11 @@ class NavigationConfig {
       stuckThreshold: num0(json['stuckThreshold'], base.stuckThreshold),
       stuckFrames: int0(json['stuckFrames'], base.stuckFrames),
       detourMs: int0(json['detourMs'], base.detourMs),
+      pidKi: num0(json['pidKi'], base.pidKi),
+      pidKd: num0(json['pidKd'], base.pidKd),
+      detourJumpKey: json['detourJumpKey'] as String? ?? base.detourJumpKey,
+      detourBackKey: json['detourBackKey'] as String? ?? base.detourBackKey,
+      deathKeywords: json['deathKeywords'] as String? ?? base.deathKeywords,
       sigIntervalMs: int0(json['sigIntervalMs'], base.sigIntervalMs),
     );
   }
@@ -240,6 +260,10 @@ class NavigationService {
   DateTime? _detourUntil;
   String _detourKey = 'a';
   int _detourTries = 0;
+  bool _detourBackDown = false;
+  double _integral = 0;
+  double _prevError = 0;
+  int _lastTurnAtMs = 0;
   final Map<String, Map<String, dynamic>> _profiles = {};
   String? _activeProfile;
   final int _scanStep = 60;
@@ -365,6 +389,10 @@ class NavigationService {
     _stuckCount = 0;
     _detourUntil = null;
     _detourTries = 0;
+    _detourBackDown = false;
+    _integral = 0;
+    _prevError = 0;
+    _lastTurnAtMs = 0;
     _resetSearch();
     _timer = Timer.periodic(
       Duration(milliseconds: config.intervalMs.clamp(30, 2000)),
@@ -382,6 +410,10 @@ class NavigationService {
     if (_detourUntil != null) {
       _detourUntil = null;
       await _input.keyUp(_detourKey);
+    }
+    if (_detourBackDown) {
+      _detourBackDown = false;
+      await _input.keyUp(config.detourBackKey);
     }
     _stuckCount = 0;
     _lastSig = null;
@@ -486,8 +518,21 @@ class NavigationService {
     final dx = targetCx - centerX;
     var turn = 0.0;
     if (dx.abs() > _viewW * config.deadzoneRatio) {
-      turn = (dx * config.gain).clamp(-config.maxTurn, config.maxTurn);
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final dt = _lastTurnAtMs == 0
+          ? 100
+          : (nowMs - _lastTurnAtMs).clamp(20, 1000);
+      _lastTurnAtMs = nowMs;
+      _integral = (_integral + dx * dt / 1000).clamp(-_viewW * 10, _viewW * 10);
+      final derivative = (dx - _prevError) * 1000 / dt;
+      _prevError = dx;
+      final rawTurn = dx * config.gain +
+          config.pidKi * _integral +
+          config.pidKd * derivative;
+      turn = rawTurn.clamp(-config.maxTurn, config.maxTurn);
       await _input.moveCursorBy(turn.round(), 0);
+    } else {
+      _prevError = dx;
     }
     final tops = pool.take(3).map((c) => '${c.cx.round()}:${c.area}').join(' · ');
     final dist = _lastDistance == null ? '--' : _lastDistance!.toStringAsFixed(1);
@@ -516,6 +561,10 @@ class NavigationService {
       _detourUntil = null;
       _stuckCount = 0;
       await _input.keyUp(_detourKey);
+      if (_detourBackDown) {
+        _detourBackDown = false;
+        await _input.keyUp(config.detourBackKey);
+      }
       return;
     }
     if (!_forwardDown) {
@@ -557,6 +606,14 @@ class NavigationService {
     _detourUntil = now.add(Duration(milliseconds: config.detourMs));
     _stuckCount = 0;
     await _input.keyDown(_detourKey);
+    if (config.detourJumpKey.isNotEmpty) {
+      await _input.keyDown(config.detourJumpKey);
+      await _input.keyUp(config.detourJumpKey);
+    }
+    if (config.detourBackKey.isNotEmpty) {
+      _detourBackDown = true;
+      await _input.keyDown(config.detourBackKey);
+    }
   }
 
   Future<void> _handleTargetLost() async {
@@ -671,7 +728,19 @@ class NavigationService {
       h = (_viewH * 0.050).round().clamp(12, 200);
     }
     final result = await _vision.ocrRegion(x: x, y: y, w: w, h: h);
-    final text = result?.text.toLowerCase() ?? '';
+    final rawText = result?.text ?? '';
+    if (config.deathKeywords.trim().isNotEmpty && rawText.isNotEmpty) {
+      for (final kw in config.deathKeywords.split(RegExp(r'[,，]'))) {
+        final k = kw.trim();
+        if (k.isEmpty) continue;
+        if (rawText.contains(k)) {
+          await stop();
+          _setStatus(NavigationStatus.idle, '检测到异常：$k');
+          return null;
+        }
+      }
+    }
+    final text = rawText.toLowerCase();
     if (text.isEmpty) return null;
     final match = RegExp(r'(\d+(?:[.,]\d+)?)\s*(km|m)\b').firstMatch(text);
     if (match == null) return null;

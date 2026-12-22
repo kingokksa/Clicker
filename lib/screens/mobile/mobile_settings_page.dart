@@ -6,6 +6,7 @@ import '../../services/app_logger.dart';
 import '../../services/mobile_app_state.dart';
 import '../../services/update_service.dart';
 import 'mobile_key_alias_page.dart';
+import 'mobile_trigger_page.dart';
 import '../../models/clicker_config.dart' show SoundConfig;
 
 class MobileSettingsPage extends StatefulWidget {
@@ -134,6 +135,22 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                 context,
                 MaterialPageRoute(
                     builder: (_) => const MobileKeyAliasPage()),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            color: isDark ? const Color(0xFF22223A) : Colors.white,
+            elevation: 0,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            child: ListTile(
+              title: Text('触发器',
+                  style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
+              leading: Icon(Icons.bolt, color: accent, size: 20),
+              trailing: Icon(Icons.chevron_right, color: accent, size: 18),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const MobileTriggerPage()),
               ),
             ),
           ),

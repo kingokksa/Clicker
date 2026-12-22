@@ -116,6 +116,7 @@ class MacroService {
     _pendingMoveDx = 0;
     _pendingMoveDy = 0;
     if (_status != MacroStatus.recording) return;
+    if (dx.abs() + dy.abs() <= 2) return;
     _addEvent(MacroEventType.mouseMoveBy, timestampMs, x: dx, y: dy);
   }
 

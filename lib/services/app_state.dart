@@ -9,6 +9,7 @@ import '../models/hotkey_config.dart';
 import '../services/click_service.dart';
 import '../services/macro_service.dart';
 import '../services/hotkey_service.dart';
+import '../services/trigger_service.dart';
 import '../services/storage_service.dart';
 import '../services/window_detect_service.dart';
 import '../services/script_engine.dart';
@@ -45,6 +46,7 @@ class AppState extends ChangeNotifier {
   late final ClickService _clickService;
   late final MacroService _macroService;
   late final HotkeyService _hotkeyService;
+  late final TriggerService _triggerService;
   late final WindowDetectService _windowDetectService;
   late final ScriptEngine _scriptEngine;
   late final ActionExecutor _actionExecutor;
@@ -120,6 +122,7 @@ class AppState extends ChangeNotifier {
   bool get isPaused => _macroStatus == MacroStatus.paused;
   bool get isPlaying => _scriptEngine.isRunning;
   PlatformInput get platformInput => _platformInput;
+  TriggerService get triggerService => _triggerService;
   WindowDetectService get windowDetectService => _windowDetectService;
   ScriptEngine get scriptEngine => _scriptEngine;
   ApiActionRegistry get apiRegistry => _apiRegistry;
@@ -314,6 +317,21 @@ class AppState extends ChangeNotifier {
         }
       };
       _hotkeyService.start();
+
+      _triggerService = TriggerService(
+        input: _platformInput,
+        hotkeyService: _hotkeyService,
+        onRunAutomation: (name) async {
+          for (final a in _automations) {
+            if (a.name == name) {
+              await runAutomation(a);
+              return;
+            }
+          }
+        },
+      );
+      await _triggerService.load();
+      _triggerService.start();
 
       _initScheduleController();
       _schedules.start();

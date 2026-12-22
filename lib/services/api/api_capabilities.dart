@@ -11,7 +11,9 @@ import '../vision_plugin.dart';
 import '../vision_plugin_manager.dart';
 import '../vision_service.dart';
 import '../vision_template_store.dart';
+import '../window_detect_service.dart';
 import 'api_action.dart';
+import 'api_audit.dart';
 import 'api_schema.dart';
 
 ApiActionRegistry buildApiRegistry(AppState state) {
@@ -67,6 +69,7 @@ ApiActionRegistry buildApiRegistry(AppState state) {
   registry.registerAll(_scheduleActions(state));
   registry.registerAll(_profileActions(state));
   registry.registerAll(_scriptActions(state));
+  registry.registerAll(_extraActions(state, registry));
 
   return registry;
 }
@@ -1788,6 +1791,205 @@ List<ScriptCommand> _commandsFromEvents(dynamic raw) {
   }
   return AutomationCompiler.macroEventsToCommands(events);
 }
+
+List<ApiAction> _extraActions(AppState state, ApiActionRegistry registry) => [
+      ApiAction(
+        name: 'api_audit',
+        group: 'system',
+        summary: '查看最近的外部接口调用记录',
+        description: '返回最近的调用记录（时间、能力、成功与否、耗时、参数）。',
+        readOnly: true,
+        inputSchema: objSchema({
+          'count': intField('返回条数', def: 50, min: 1, max: 200),
+        }),
+        handler: (args) async {
+          final count = optionalInt(args, 'count', 50);
+          final entries = ApiAudit.instance.entries.take(count).toList();
+          return {
+            'count': entries.length,
+            'entries': [for (final e in entries) e.toJson()],
+          };
+        },
+      ),
+      ApiAction(
+        name: 'batch',
+        group: 'system',
+        summary: '一次执行多个能力',
+        description: '按顺序执行 actions 里的每个能力，单项失败不影响后续，返回每项结果。',
+        inputSchema: objSchema({
+          'actions': {
+            'type': 'array',
+            'description': '要执行的能力列表，每项 {"name": "能力名", "args": {...}}',
+            'items': {
+              'type': 'object',
+              'properties': {
+                'name': {'type': 'string'},
+                'args': {'type': 'object'},
+              },
+              'required': ['name'],
+            },
+          },
+        }, const ['actions']),
+        handler: (args) async {
+          final raw = args['actions'];
+          if (raw is! List || raw.isEmpty) {
+            throw ApiError.invalidArgument('actions 必须是非空数组');
+          }
+          if (raw.length > 50) {
+            throw ApiError.invalidArgument('actions 最多 50 项');
+          }
+          final results = <Map<String, dynamic>>[];
+          for (final item in raw) {
+            final map = asMap(item);
+            final name = asString(map?['name']);
+            if (name == null || name.isEmpty) {
+              results.add({
+                'ok': false,
+                'error': {'code': 'invalid_argument', 'message': '缺少 name'},
+              });
+              continue;
+            }
+            final callArgs = asMap(map?['args']) ?? <String, dynamic>{};
+            try {
+              final result = await registry.call(name, callArgs);
+              results.add({'ok': true, 'name': name, 'result': result});
+            } on ApiError catch (e) {
+              results.add({'ok': false, 'name': name, 'error': e.toJson()});
+            } catch (e) {
+              results.add({
+                'ok': false,
+                'name': name,
+                'error': {'code': 'internal', 'message': e.toString()},
+              });
+            }
+          }
+          return {'results': results};
+        },
+      ),
+      ApiAction(
+        name: 'history_to_script',
+        group: 'script',
+        summary: '把最近的调用记录转成自动化脚本',
+        description: '把最近的点击、移动、按键、输入等调用按顺序转成脚本；传 name 时保存为自动化。',
+        inputSchema: objSchema({
+          'count': intField('取最近多少条记录', def: 30, min: 1, max: 200),
+          'name': strField('保存为自动化时使用的名称，不传只返回文本'),
+        }),
+        handler: (args) async {
+          final count = optionalInt(args, 'count', 30);
+          final text = ApiAudit.instance.scriptFromRecent(count: count);
+          final commands = ScriptEngine.parseScript(text);
+          final name = asString(args['name']);
+          String? id;
+          if (name != null && name.isNotEmpty && commands.isNotEmpty) {
+            final model = ScriptModel(
+              id: 'api_${DateTime.now().millisecondsSinceEpoch}',
+              name: name,
+              commands: commands,
+            );
+            await state.addAutomation(model);
+            id = model.id;
+          }
+          return {
+            'text': text,
+            'commandCount': commands.length,
+            if (id != null) 'automationId': id,
+          };
+        },
+      ),
+      ApiAction(
+        name: 'wait_for',
+        group: 'vision',
+        summary: '等待颜色、文字或窗口出现',
+        description: '轮询检查条件，直到满足或超时；返回 found 与已等待时长。',
+        inputSchema: objSchema({
+          'type': strField('条件类型：color | ocr | window'),
+          'hex': strField('color 类型：目标颜色'),
+          'x': intField('color/ocr 区域起点 X'),
+          'y': intField('color/ocr 区域起点 Y'),
+          'width': intField('color/ocr 区域宽'),
+          'height': intField('color/ocr 区域高'),
+          'tolerance': intField('color 类型容差', def: 10, min: 0, max: 255),
+          'text': strField('ocr 类型：包含的文本'),
+          'title': strField('window 类型：窗口标题包含的文本'),
+          'timeoutMs': intField('最长等待毫秒', def: 10000, min: 100, max: 600000),
+          'intervalMs': intField('间隔毫秒', def: 200, min: 20, max: 60000),
+        }, const ['type']),
+        handler: (args) async {
+          final type = requireString(args, 'type').toLowerCase();
+          final timeoutMs = optionalInt(args, 'timeoutMs', 10000);
+          final intervalMs = optionalInt(args, 'intervalMs', 200);
+          final sw = Stopwatch()..start();
+          final size = await VisionService.instance.getScreenSize();
+          final rx = optionalInt(args, 'x', 0);
+          final ry = optionalInt(args, 'y', 0);
+          final rw = optionalInt(args, 'width', size?.width ?? 1920);
+          final rh = optionalInt(args, 'height', size?.height ?? 1080);
+          while (true) {
+            if (type == 'color') {
+              final color = _parseHexColor(asString(args['hex']) ?? '');
+              if (color == null) {
+                throw ApiError.invalidArgument('hex 不是合法的颜色，示例：#FF0000');
+              }
+              final hit = await VisionService.instance.findColor(
+                regionX: rx,
+                regionY: ry,
+                regionW: rw,
+                regionH: rh,
+                targetColor: color,
+                tolerance: optionalInt(args, 'tolerance', 10),
+              );
+              if (hit != null) {
+                return {
+                  'found': true,
+                  'elapsedMs': sw.elapsedMilliseconds,
+                  'x': hit.x,
+                  'y': hit.y,
+                };
+              }
+            } else if (type == 'ocr') {
+              final text = asString(args['text']) ?? '';
+              if (text.isEmpty) {
+                throw ApiError.invalidArgument('ocr 类型需要 text');
+              }
+              final result = await VisionService.instance.ocrRegion(
+                x: rx,
+                y: ry,
+                w: rw,
+                h: rh,
+                language: 'zh-Hans-CN',
+              );
+              if (result != null && result.hasText && result.text.contains(text)) {
+                return {
+                  'found': true,
+                  'elapsedMs': sw.elapsedMilliseconds,
+                  'text': result.text,
+                };
+              }
+            } else if (type == 'window') {
+              final title = asString(args['title']) ?? '';
+              if (title.isEmpty) {
+                throw ApiError.invalidArgument('window 类型需要 title');
+              }
+              final current = await WindowDetectService().getForegroundWindowTitle();
+              if (current.toLowerCase().contains(title.toLowerCase())) {
+                return {
+                  'found': true,
+                  'elapsedMs': sw.elapsedMilliseconds,
+                  'title': current,
+                };
+              }
+            } else {
+              throw ApiError.invalidArgument('type 只支持 color、ocr、window');
+            }
+            if (sw.elapsedMilliseconds >= timeoutMs) {
+              return {'found': false, 'elapsedMs': sw.elapsedMilliseconds};
+            }
+            await Future<void>.delayed(Duration(milliseconds: intervalMs));
+          }
+        },
+      ),
+    ];
 
 ScriptModel _findAutomation(AppState state, String id) {
   for (final s in state.automations) {

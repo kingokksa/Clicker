@@ -4,9 +4,11 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../services/api/api_audit.dart';
 import '../../services/api/api_server.dart';
 import '../../services/api/api_token.dart';
 import '../../services/app_state.dart';
+import '../../services/local_storage.dart';
 
 class ApiPage extends StatefulWidget {
   const ApiPage({super.key});
@@ -17,9 +19,11 @@ class ApiPage extends StatefulWidget {
 
 class _ApiPageState extends State<ApiPage> {
   late final TextEditingController _portController;
+  late final TextEditingController _rateController;
   String _token = ApiToken.current;
   List<String> _lan = const [];
   bool _showToken = false;
+  bool _readOnly = false;
   String _notice = '';
 
   @override
@@ -27,6 +31,9 @@ class _ApiPageState extends State<ApiPage> {
     super.initState();
     _portController = TextEditingController(
         text: '${context.read<AppState>().remoteControlPort}');
+    _readOnly = LocalStorage.instance.getBool('api_read_only') ?? false;
+    _rateController = TextEditingController(
+        text: '${LocalStorage.instance.getInt('api_rate_limit') ?? 0}');
     ApiServer.lanAddresses().then((v) {
       if (mounted) setState(() => _lan = v);
     });
@@ -35,7 +42,20 @@ class _ApiPageState extends State<ApiPage> {
   @override
   void dispose() {
     _portController.dispose();
+    _rateController.dispose();
     super.dispose();
+  }
+
+  Future<void> _setReadOnly(bool value) async {
+    await LocalStorage.instance.setBool('api_read_only', value);
+    setState(() => _readOnly = value);
+  }
+
+  Future<void> _applyRateLimit() async {
+    final value = int.tryParse(_rateController.text.trim()) ?? 0;
+    final limit = value < 0 ? 0 : value;
+    await LocalStorage.instance.setInt('api_rate_limit', limit);
+    setState(() => _rateController.text = '$limit');
   }
 
   void _copy(String label, String text) {
@@ -106,6 +126,10 @@ class _ApiPageState extends State<ApiPage> {
         const SizedBox(height: 12),
         _card('MCP 客户端配置', FluentIcons.chat_bot, _buildMcp(mcp, base)),
         const SizedBox(height: 12),
+        _card('访问控制', FluentIcons.shield, _buildAccessControl(state)),
+        const SizedBox(height: 12),
+        _card('最近调用', FluentIcons.history, _buildAudit(state)),
+        const SizedBox(height: 12),
         _card('能力清单', FluentIcons.stack, _buildCapabilities(state, base)),
         if (_notice.isNotEmpty) ...[
           const SizedBox(height: 14),
@@ -113,6 +137,67 @@ class _ApiPageState extends State<ApiPage> {
               style: TextStyle(fontSize: 12, color: state.accentColor)),
         ],
       ],
+    );
+  }
+
+  Widget _buildAccessControl(AppState state) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        ToggleSwitch(
+          checked: _readOnly,
+          onChanged: _setReadOnly,
+        ),
+        const SizedBox(width: 12),
+        const Expanded(
+          child: Text('只读模式（拒绝点击、按键、运行自动化等控制类能力）',
+              style: TextStyle(fontSize: 13)),
+        ),
+      ]),
+      const SizedBox(height: 10),
+      Row(children: [
+        SizedBox(
+          width: 110,
+          child: TextBox(
+              controller: _rateController, placeholder: '0 表示不限'),
+        ),
+        const SizedBox(width: 10),
+        Button(onPressed: _applyRateLimit, child: const Text('每分钟上限')),
+      ]),
+    ]);
+  }
+
+  Widget _buildAudit(AppState state) {
+    return AnimatedBuilder(
+      animation: ApiAudit.instance,
+      builder: (context, _) {
+        final entries = ApiAudit.instance.entries.take(10).toList();
+        if (entries.isEmpty) {
+          return Text('还没有调用记录',
+              style: TextStyle(
+                  fontSize: 12, color: FluentTheme.of(context).resources.textFillColorSecondary));
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final e in entries)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(children: [
+                Icon(e.ok ? FluentIcons.check_mark : FluentIcons.error_badge,
+                    size: 12,
+                    color: e.ok
+                        ? state.accentColor
+                        : FluentTheme.of(context).resources.systemFillColorCritical),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${e.action}  ${e.durationMs}ms${e.error.isEmpty ? '' : '  ${e.error}'}',
+                    style: const TextStyle(fontSize: 12),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ]),
+            ),
+        ]);
+      },
     );
   }
 

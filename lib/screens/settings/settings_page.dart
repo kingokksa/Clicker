@@ -7,6 +7,8 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'dart:io';
 import 'package:window_manager/window_manager.dart';
 import '../../services/app_state.dart';
+import '../../services/l10n.dart';
+import '../../services/local_storage.dart';
 import '../../services/app_logger.dart';
 import '../../services/update_service.dart';
 import '../../models/hotkey_config.dart';
@@ -89,6 +91,8 @@ class _SettingsPageState extends State<SettingsPage> {
       const SizedBox(height: 12),
       _sectionCard(title: '开机自启', icon: FluentIcons.brightness, child: _buildAutoStartSection(state)),
       const SizedBox(height: 12),
+      _sectionCard(title: L10n.t('语言', 'Language'), icon: FluentIcons.globe, child: _buildLanguageSection(context, state)),
+      const SizedBox(height: 12),
       _sectionCard(title: '配置管理', icon: FluentIcons.save, child: _buildProfileSection(context, state)),
       const SizedBox(height: 12),
       _sectionCard(title: '诊断', icon: FluentIcons.developer_tools, child: _buildDiagnosticsSection(context)),
@@ -133,6 +137,26 @@ class _SettingsPageState extends State<SettingsPage> {
     });
   }
 
+
+  Widget _buildLanguageSection(BuildContext context, AppState state) {
+    return Row(children: [
+      Expanded(
+          child: Text(L10n.t('界面语言', 'Interface language'),
+              style: const TextStyle(fontSize: 13))),
+      ComboBox<String>(
+        value: L10n.language,
+        items: const [
+          ComboBoxItem(value: 'zh', child: Text('中文')),
+          ComboBoxItem(value: 'en', child: Text('English')),
+        ],
+        onChanged: (v) async {
+          if (v == null) return;
+          await LocalStorage.instance.setString('language', v);
+          if (mounted) setState(() {});
+        },
+      ),
+    ]);
+  }
 
   Widget _buildHotkeyRow(BuildContext context, AppState state, FluentThemeData theme, {
     required String label, required String value, required String field, required IconData icon,

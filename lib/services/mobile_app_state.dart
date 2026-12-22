@@ -10,6 +10,7 @@ import '../services/click_service.dart';
 import '../services/macro_service.dart';
 import '../services/system_tray_service.dart';
 import '../services/hotkey_service.dart';
+import '../services/trigger_service.dart';
 import '../services/storage_service.dart';
 import '../services/script_engine.dart';
 import '../services/action_executor.dart';
@@ -35,6 +36,7 @@ class MobileAppState extends ChangeNotifier {
   late final ClickService _clickService;
   late final MacroService _macroService;
   late final HotkeyService _hotkeyService;
+  late final TriggerService _triggerService;
   late final ActionExecutor _actionExecutor;
   late final ConditionEvaluator _conditionEvaluator;
   late final ScriptEngine _scriptEngine;
@@ -93,6 +95,7 @@ class MobileAppState extends ChangeNotifier {
   bool get isPaused => _macroStatus == MacroStatus.paused;
   bool get isPlaying => _scriptEngine.isRunning;
   PlatformInput get platformInput => _platformInput;
+  TriggerService get triggerService => _triggerService;
 
   bool _floatingPanelVisible = false;
 
@@ -206,6 +209,21 @@ class MobileAppState extends ChangeNotifier {
 
       _hotkeyService = HotkeyService(_platformInput);
       _hotkeyService.updateConfig(_hotkeyConfig);
+
+      _triggerService = TriggerService(
+        input: _platformInput,
+        hotkeyService: _hotkeyService,
+        onRunAutomation: (name) async {
+          for (final a in _automations) {
+            if (a.name == name) {
+              await runAutomation(a);
+              return;
+            }
+          }
+        },
+      );
+      await _triggerService.load();
+      _triggerService.start();
 
       _clickService.onStatusChanged = (status, count) {
         _clickerStatus = status;

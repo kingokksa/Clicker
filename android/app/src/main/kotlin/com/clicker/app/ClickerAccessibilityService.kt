@@ -1,7 +1,9 @@
 package com.clicker.app
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 
 class ClickerAccessibilityService : AccessibilityService() {
 
@@ -35,5 +37,28 @@ class ClickerAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         instance = null
+    }
+
+    fun findNodeCenter(query: String): DoubleArray? {
+        val root = rootInActiveWindow ?: return null
+        return searchNode(root, query, 0)
+    }
+
+    private fun searchNode(node: AccessibilityNodeInfo?, query: String, depth: Int): DoubleArray? {
+        if (node == null || depth > 40) return null
+        val text = node.text?.toString() ?: ""
+        val desc = node.contentDescription?.toString() ?: ""
+        if ((text.contains(query, ignoreCase = true) || desc.contains(query, ignoreCase = true)) && node.isVisibleToUser) {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            if (rect.width() > 0 && rect.height() > 0) {
+                return doubleArrayOf(rect.exactCenterX().toDouble(), rect.exactCenterY().toDouble())
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val found = searchNode(node.getChild(i), query, depth + 1)
+            if (found != null) return found
+        }
+        return null
     }
 }

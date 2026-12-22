@@ -31,11 +31,28 @@ jobs:
           $tag = "${{ github.ref_name }}"
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "Clicker-${tag}-windows-x64.zip"
 
+      - name: Build installer
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (Test-Path $iscc) {
+            $tag = "${{ github.ref_name }}"
+            $version = ($tag -replace '^v', '')
+            & $iscc "/DVersion=$version" "/DOutputName=Clicker-$tag-setup" installer\clicker.iss
+          }
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4.6.2
         with:
           name: windows-release
-          path: Clicker-*.zip
+          path: |
+            Clicker-*.zip
+            Clicker-*-setup.exe
+          if-no-files-found: ignore
 
   build-android:
     runs-on: ubuntu-latest
@@ -101,6 +118,11 @@ jobs:
         with:
           name: android-release
           path: artifacts/
+
+      - name: Checksums
+        run: |
+          cd artifacts
+          sha256sum Clicker-*.zip Clicker-*.apk > "Clicker-${GITHUB_REF_NAME}-checksums.txt"
 
       - name: Create Release
         run: |

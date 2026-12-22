@@ -17,6 +17,7 @@ import 'services/plugins/humanize_plugin.dart';
 import 'services/plugins/api_plugin.dart';
 import 'services/plugins/key_alias_plugin.dart';
 import 'services/plugins/navigate_plugin.dart';
+import 'services/plugins/trigger_plugin.dart';
 import 'services/system_tray_service.dart';
 import 'services/app_logger.dart';
 
@@ -47,6 +48,7 @@ void _registerBuiltinPlugins() {
   pm.registerDartPlugin(ApiPlugin.new);
   pm.registerDartPlugin(KeyAliasPlugin.new);
   pm.registerDartPlugin(NavigatePlugin.new);
+  pm.registerDartPlugin(TriggerPlugin.new);
   PluginManager.declarativePageFactory = buildDeclarativePluginPage;
 }
 

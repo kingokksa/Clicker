@@ -81,6 +81,10 @@ const Map<String, String> _labels = {
   'play_macro': '运行宏',
   'play_script': '运行脚本',
   'stop_all': '全部停止',
+  'assert': '断言',
+  'click_image': '点击图像',
+  'click_text': '点击文字',
+  'click_element': '点击控件',
 };
 
 const List<String> _addableActions = [
@@ -112,6 +116,10 @@ const List<String> _addableActions = [
   'play_macro',
   'play_script',
   'stop_all',
+  'assert',
+  'click_image',
+  'click_text',
+  'click_element',
 ];
 
 const List<String> _buttons = ['left', 'right', 'middle'];
@@ -246,6 +254,28 @@ class _ScriptBlockEditorState extends State<ScriptBlockEditor> {
       case 'play_macro':
       case 'play_script':
         return _Node(action, {'target': ''}, [], []);
+      case 'assert':
+        return _Node(action, {
+          'condition': const ScriptCondition(
+            type: ScriptCondition.variable,
+            target: 'count',
+            op: '>=',
+            value: '1',
+          ).toJson(),
+          'message': '',
+        }, [], []);
+      case 'click_image':
+        return _Node(action, {
+          'name': '',
+          'timeoutMs': 5000,
+          'threshold': 0,
+          'offsetX': 0,
+          'offsetY': 0,
+        }, [], []);
+      case 'click_text':
+        return _Node(action, {'text': '', 'timeoutMs': 5000}, [], []);
+      case 'click_element':
+        return _Node(action, {'name': '', 'timeoutMs': 5000}, [], []);
       default:
         return _Node(action, {}, [], []);
     }
@@ -649,6 +679,32 @@ class _ScriptBlockEditorState extends State<ScriptBlockEditor> {
       case 'play_script':
         return _wrap([
           _target(node, widget.scriptNames),
+        ]);
+      case 'assert':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _condition(node, (p['condition'] as Map?)?.cast<String, dynamic>()),
+            const SizedBox(height: 4),
+            _wrap([_text(node, 'message', '失败提示', width: 200)]),
+          ],
+        );
+      case 'click_image':
+        return _wrap([
+          _text(node, 'name', '模板名', width: 140),
+          _num(node, 'timeoutMs', '超时ms'),
+          _num(node, 'offsetX', '偏移X'),
+          _num(node, 'offsetY', '偏移Y'),
+        ]);
+      case 'click_text':
+        return _wrap([
+          _text(node, 'text', '文字', width: 160),
+          _num(node, 'timeoutMs', '超时ms'),
+        ]);
+      case 'click_element':
+        return _wrap([
+          _text(node, 'name', '控件名', width: 160),
+          _num(node, 'timeoutMs', '超时ms'),
         ]);
       default:
         return const SizedBox.shrink();

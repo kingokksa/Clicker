@@ -249,6 +249,20 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
+            "findNode" -> {
+                val query = (args as? Map<*, *>)?.get("query") as? String ?: ""
+                val service = ClickerAccessibilityService.instance
+                if (service == null || query.isEmpty()) {
+                    result.success(null)
+                } else {
+                    val center = service.findNodeCenter(query)
+                    if (center == null) {
+                        result.success(null)
+                    } else {
+                        result.success(listOf(center[0], center[1]))
+                    }
+                }
+            }
             "captureScreenRect" -> {
                 captureScreenRect(args, result)
             }

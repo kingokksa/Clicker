@@ -192,6 +192,7 @@ class PluginManifest {
   final String? icon;
   final int minAppVersion;
   final bool core;
+  final List<String> dependencies;
 
   const PluginManifest({
     required this.id,
@@ -211,6 +212,7 @@ class PluginManifest {
     this.icon,
     this.minAppVersion = 1,
     this.core = false,
+    this.dependencies = const [],
   });
 
   factory PluginManifest.fromJson(Map<String, dynamic> json) => PluginManifest(
@@ -236,6 +238,7 @@ class PluginManifest {
     icon: json['icon'] as String?,
     minAppVersion: json['minAppVersion'] as int? ?? 1,
     core: json['core'] as bool? ?? false,
+    dependencies: (json['dependencies'] as List?)?.cast<String>() ?? const [],
   );
 
   factory PluginManifest.fromJsonString(String raw) =>
@@ -265,6 +268,7 @@ class PluginManifest {
     if (icon != null) 'icon': icon,
     'minAppVersion': minAppVersion,
     'core': core,
+    if (dependencies.isNotEmpty) 'dependencies': dependencies,
   };
 
   bool get supportsCurrentPlatform {

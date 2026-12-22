@@ -27,6 +27,10 @@ enum ActionKind {
   playMacro,
   playScript,
   stopAll,
+  assertCond,
+  clickImage,
+  clickText,
+  clickElement,
 }
 
 class AutomationAction {

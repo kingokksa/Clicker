@@ -38,6 +38,7 @@ const List<({String title, List<({String syntax, String desc})> items})>
       (syntax: 'set 变量 值', desc: '赋值'),
       (syntax: 'add 变量 增量', desc: '累加，文字则拼接'),
       (syntax: 'log 文本', desc: '写一行日志'),
+      (syntax: 'assert 条件 [message 文本]', desc: '条件不成立时报错停止'),
       (syntax: 'end', desc: '结束最近的块'),
     ],
   ),
@@ -57,6 +58,9 @@ const List<({String title, List<({String syntax, String desc})> items})>
     items: [
       (syntax: 'start_clicker', desc: '启动连点'),
       (syntax: 'stop_clicker', desc: '停止连点'),
+      (syntax: 'click_image 名称 [timeout 毫秒] [offset dx dy]', desc: '找到模板并点击中心'),
+      (syntax: 'click_text 文字 [timeout 毫秒]', desc: '识别到文字后点击'),
+      (syntax: 'click_element 名称 [timeout 毫秒]', desc: '按控件名查找并点击（Windows）'),
       (syntax: 'play_macro 名称', desc: '运行另一个自动化'),
       (syntax: 'play_script 名称', desc: '运行另一个自动化'),
       (syntax: 'stop_all', desc: '停止全部运行'),

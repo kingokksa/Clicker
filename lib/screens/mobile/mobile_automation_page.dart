@@ -11,6 +11,7 @@ import 'package:provider/provider.dart';
 import '../../models/execution_config.dart';
 import '../../services/automation_io.dart';
 import '../../services/mobile_app_state.dart';
+import '../../services/run_history_service.dart';
 import '../../services/script_engine.dart';
 import '../../services/vision_template_store.dart';
 import '../../widgets/debounced_double_field.dart';
@@ -44,8 +45,10 @@ class MobileAutomationPage extends StatelessWidget {
               onSelected: (action) {
                 if (action == 'import') _importAll(context, state);
                 if (action == 'export') _exportAll(state);
+                if (action == 'runs') _showRuns(context, state);
               },
               itemBuilder: (ctx) => const [
+                PopupMenuItem(value: 'runs', child: Text('运行记录')),
                 PopupMenuItem(value: 'import', child: Text('导入')),
                 PopupMenuItem(value: 'export', child: Text('导出全部')),
               ],
@@ -155,6 +158,56 @@ class MobileAutomationPage extends StatelessWidget {
               child: const Icon(Icons.add, color: Colors.white),
             )
           : null,
+    );
+  }
+
+  void _showRuns(BuildContext context, MobileAppState state) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('运行记录'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListenableBuilder(
+            listenable: RunHistoryService.instance,
+            builder: (context, _) {
+              final records = RunHistoryService.instance.records.take(20).toList();
+              if (records.isEmpty) {
+                return const Text('还没有运行记录');
+              }
+              return ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final r in records)
+                    ListTile(
+                      dense: true,
+                      leading: Icon(
+                        r.success ? Icons.check_circle : Icons.error,
+                        size: 18,
+                        color: r.success ? state.accentColor : Colors.red,
+                      ),
+                      title: Text(r.name, style: const TextStyle(fontSize: 13)),
+                      subtitle: Text(
+                        '${r.durationMs}ms${r.error.isEmpty ? '' : '  ${r.error}'}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => RunHistoryService.instance.clear(),
+            child: const Text('清空'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
     );
   }
 

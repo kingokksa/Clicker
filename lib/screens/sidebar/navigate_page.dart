@@ -1,8 +1,10 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 
 import '../../models/hotkey_config.dart';
+import '../../services/app_state.dart';
 import '../../services/image_import_service.dart';
 import '../../services/navigation_service.dart';
 import '../../services/plugins/navigate_plugin.dart';
@@ -48,6 +50,18 @@ class NavigatePage extends StatelessWidget {
           const SizedBox(width: 10),
           const Text('自动寻路', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const Spacer(),
+          Tooltip(
+            message: '录制键鼠操作，停止后到自动化页保存为路线',
+            child: Button(
+              onPressed: () => context.read<AppState>().startRecording(),
+              child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(FluentIcons.record2, size: 14),
+                SizedBox(width: 6),
+                Text('录制路线'),
+              ]),
+            ),
+          ),
+          const SizedBox(width: 8),
           Button(
             onPressed: () {
               if (running) {
@@ -274,6 +288,10 @@ class NavigatePage extends StatelessWidget {
             ]),
             _numberRow(context, '单帧最大旋转', cfg.maxTurn, 20, 800, 78,
               (v) => update((c) => c.maxTurn = v)),
+            _numberRow(context, '积分系数', cfg.pidKi, 0, 0.5, 50,
+              (v) => update((c) => c.pidKi = v)),
+            _numberRow(context, '微分系数', cfg.pidKd, 0, 0.5, 50,
+              (v) => update((c) => c.pidKd = v)),
             _numberRow(context, '搜索范围', cfg.searchSweep, 100, 3000, 58,
               (v) => update((c) => c.searchSweep = v)),
             Row(children: [
@@ -313,6 +331,23 @@ class NavigatePage extends StatelessWidget {
               (v) => update((c) => c.detourMs = v.round())),
             _numberRow(context, '检测间隔', cfg.sigIntervalMs.toDouble(), 50, 1000, 95,
               (v) => update((c) => c.sigIntervalMs = v.round())),
+            Row(children: [
+              SizedBox(width: 96, child: Text('跳跃键', style: TextStyle(fontSize: 13, color: subColor))),
+              Wrap(spacing: 6, children: [
+                for (final key in const ['', 'space', 'ctrl'])
+                  _chip(context, key.isEmpty ? '关闭' : key.toUpperCase(), cfg.detourJumpKey == key,
+                    () => update((c) => c.detourJumpKey = key)),
+              ]),
+            ]),
+            const SizedBox(height: 12),
+            Row(children: [
+              SizedBox(width: 96, child: Text('后退键', style: TextStyle(fontSize: 13, color: subColor))),
+              Wrap(spacing: 6, children: [
+                for (final key in const ['', 's', 'x', 'c'])
+                  _chip(context, key.isEmpty ? '关闭' : key.toUpperCase(), cfg.detourBackKey == key,
+                    () => update((c) => c.detourBackKey = key)),
+              ]),
+            ]),
           ]),
         ),
         const SizedBox(height: 16),
@@ -329,6 +364,18 @@ class NavigatePage extends StatelessWidget {
               (v) => update((c) => c.arriveDistance = v)),
             _numberRow(context, '识别间隔', cfg.ocrIntervalMs.toDouble(), 100, 5000, 49,
               (v) => update((c) => c.ocrIntervalMs = v.round())),
+            Row(children: [
+              SizedBox(width: 96, child: Text('异常关键词', style: TextStyle(fontSize: 13, color: subColor))),
+              _TextSetting(
+                value: cfg.deathKeywords,
+                onChanged: (v) => update((c) => c.deathKeywords = v),
+              ),
+            ]),
+            Padding(
+              padding: const EdgeInsets.only(top: 4, left: 96),
+              child: Text('识别到这些词时停止，多个用逗号分隔',
+                  style: TextStyle(fontSize: 12, color: subColor)),
+            ),
             Row(children: [
               SizedBox(width: 96, child: Text('丢失帧数', style: TextStyle(fontSize: 13, color: subColor))),
               SizedBox(
@@ -694,6 +741,51 @@ class _HotkeyDialogState extends State<_HotkeyDialog> {
           child: const Text('确定'),
         ),
       ],
+    );
+  }
+}
+
+class _TextSetting extends StatefulWidget {
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  const _TextSetting({required this.value, required this.onChanged});
+
+  @override
+  State<_TextSetting> createState() => _TextSettingState();
+}
+
+class _TextSettingState extends State<_TextSetting> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.value);
+  }
+
+  @override
+  void didUpdateWidget(covariant _TextSetting oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value && _controller.text != widget.value) {
+      _controller.text = widget.value;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 220,
+      child: TextBox(
+        controller: _controller,
+        onChanged: (v) => widget.onChanged(v.trim()),
+      ),
     );
   }
 }

@@ -175,6 +175,7 @@ Future<HttpResult> handleRestCall(ApiActionRegistry registry, String name,
       'not_found' => 404,
       'conflict' => 409,
       'unsupported' => 501,
+      'forbidden' => 403,
       _ => 400,
     };
     return HttpResult(status, {'ok': false, 'action': name, 'error': e.toJson()});

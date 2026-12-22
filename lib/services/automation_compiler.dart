@@ -338,6 +338,31 @@ class AutomationCompiler {
         return const AutomationAction(ActionKind.startClicker);
       case 'stop_clicker':
         return const AutomationAction(ActionKind.stopClicker);
+      case 'assert':
+        return AutomationAction(ActionKind.assertCond, params: {
+          if (p['condition'] is Map) 'condition': p['condition'],
+          'message': p['message'] ?? '',
+        });
+      case 'click_image':
+        return AutomationAction(ActionKind.clickImage, params: {
+          'name': p['name'] ?? '',
+          'timeoutMs': _int(p['timeoutMs'], 5000),
+          'intervalMs': _int(p['intervalMs'], 200),
+          'threshold': _double(p['threshold']),
+          'offsetX': _int(p['offsetX']),
+          'offsetY': _int(p['offsetY']),
+        });
+      case 'click_text':
+        return AutomationAction(ActionKind.clickText, params: {
+          'text': p['text'] ?? '',
+          'timeoutMs': _int(p['timeoutMs'], 5000),
+          'intervalMs': _int(p['intervalMs'], 200),
+        });
+      case 'click_element':
+        return AutomationAction(ActionKind.clickElement, params: {
+          'name': p['name'] ?? '',
+          'timeoutMs': _int(p['timeoutMs'], 5000),
+        });
       case 'play_macro':
         return AutomationAction(ActionKind.playMacro, params: {
           'target': p['target'] ?? '',

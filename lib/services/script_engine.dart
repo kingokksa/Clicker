@@ -2,6 +2,8 @@ import '../models/script_condition.dart';
 import '../models/script_model.dart';
 import 'action_executor.dart';
 import 'automation_compiler.dart';
+import 'run_history_service.dart';
+import 'vision_service.dart';
 
 export '../models/script_model.dart';
 
@@ -16,6 +18,28 @@ class ScriptEngine {
   void Function(int line, int total)? onProgress;
   void Function(String message)? onLog;
   void Function(String message)? onError;
+  void Function()? onDebugUpdate;
+
+  int _debugIndex = 0;
+  Map<String, String> _debugVariables = {};
+  final List<String> _debugLogs = [];
+
+  bool get isDebugging => _executor.debugMode;
+  int get debugIndex => _debugIndex;
+  Map<String, String> get debugVariables => Map.unmodifiable(_debugVariables);
+  List<String> get debugLogs => List.unmodifiable(_debugLogs);
+  Set<int> get debugBreakpoints => _executor.debugBreakpoints;
+
+  void toggleBreakpoint(int index) {
+    if (!_executor.debugBreakpoints.add(index)) {
+      _executor.debugBreakpoints.remove(index);
+    }
+    onDebugUpdate?.call();
+  }
+
+  void debugStep() => _executor.debugStep();
+
+  void debugContinue() => _executor.debugContinue();
 
   static const int maxRepeatCount = 10000;
   static const int _maxRepeatDepth = 8;
@@ -153,6 +177,35 @@ class ScriptEngine {
           break;
         case 'stop_all':
           lines.add('${pad}stop_all');
+          break;
+        case 'assert':
+          final message = p['message'] ?? '';
+          lines.add('${pad}assert ${_conditionText(p)}${message == '' ? '' : ' message $message'}');
+          break;
+        case 'click_image':
+          final imageExtras = <String>[
+            if (p['timeoutMs'] != null && _int(p['timeoutMs'], 5000) != 5000)
+              'timeout ${p['timeoutMs']}',
+            if ((p['threshold'] as num?) != null && (p['threshold'] as num) > 0)
+              'threshold ${p['threshold']}',
+            if (_int(p['offsetX']) != 0 || _int(p['offsetY']) != 0)
+              'offset ${p['offsetX'] ?? 0} ${p['offsetY'] ?? 0}',
+          ];
+          lines.add(['${pad}click_image ${p['name'] ?? ''}', ...imageExtras].join(' '));
+          break;
+        case 'click_text':
+          final textExtras = <String>[
+            if (p['timeoutMs'] != null && _int(p['timeoutMs'], 5000) != 5000)
+              'timeout ${p['timeoutMs']}',
+          ];
+          lines.add(['${pad}click_text ${p['text'] ?? ''}', ...textExtras].join(' '));
+          break;
+        case 'click_element':
+          final elementExtras = <String>[
+            if (p['timeoutMs'] != null && _int(p['timeoutMs'], 5000) != 5000)
+              'timeout ${p['timeoutMs']}',
+          ];
+          lines.add(['${pad}click_element ${p['name'] ?? ''}', ...elementExtras].join(' '));
           break;
       }
     }
@@ -458,6 +511,73 @@ class ScriptEngine {
             emit(ScriptCommand(action, {'target': parts.sublist(1).join(' ')}));
           }
           break;
+        case 'assert':
+          final parsed = ScriptCondition.parse(parts, 1, stopAt: {'message'});
+          if (parsed == null) break;
+          final message = parsed.$2 < parts.length &&
+                  parts[parsed.$2].toLowerCase() == 'message'
+              ? parts.sublist(parsed.$2 + 1).join(' ')
+              : '';
+          emit(ScriptCommand('assert', {
+            'condition': parsed.$1.toJson(),
+            'message': message,
+          }));
+          break;
+        case 'click_image':
+          if (parts.length >= 2) {
+            final params = <String, dynamic>{'name': parts[1]};
+            for (var i = 2; i < parts.length; i++) {
+              final key = parts[i].toLowerCase();
+              if (key == 'timeout' && i + 1 < parts.length) {
+                params['timeoutMs'] = int.tryParse(parts[i + 1]) ?? 5000;
+                i++;
+              } else if (key == 'threshold' && i + 1 < parts.length) {
+                params['threshold'] = double.tryParse(parts[i + 1]) ?? 0;
+                i++;
+              } else if (key == 'offset' && i + 2 < parts.length) {
+                params['offsetX'] = int.tryParse(parts[i + 1]) ?? 0;
+                params['offsetY'] = int.tryParse(parts[i + 2]) ?? 0;
+                i += 2;
+              }
+            }
+            emit(ScriptCommand('click_image', params));
+          }
+          break;
+        case 'click_text':
+          if (parts.length >= 2) {
+            var timeoutMs = 5000;
+            var end = parts.length;
+            for (var i = 1; i + 1 < parts.length; i++) {
+              if (parts[i].toLowerCase() == 'timeout') {
+                timeoutMs = int.tryParse(parts[i + 1]) ?? timeoutMs;
+                end = i;
+                break;
+              }
+            }
+            emit(ScriptCommand('click_text', {
+              'text': parts.sublist(1, end).join(' '),
+              'timeoutMs': timeoutMs,
+            }));
+          }
+          break;
+        case 'click_element':
+          if (parts.length >= 2) {
+            var timeoutMs = 5000;
+            final nameParts = <String>[];
+            for (var i = 1; i < parts.length; i++) {
+              if (parts[i].toLowerCase() == 'timeout' && i + 1 < parts.length) {
+                timeoutMs = int.tryParse(parts[i + 1]) ?? timeoutMs;
+                i++;
+              } else {
+                nameParts.add(parts[i]);
+              }
+            }
+            emit(ScriptCommand('click_element', {
+              'name': nameParts.join(' '),
+              'timeoutMs': timeoutMs,
+            }));
+          }
+          break;
       }
     }
 
@@ -505,6 +625,10 @@ class ScriptEngine {
 
   Future<void> run(ScriptModel script) async {
     if (_executor.isRunning) return;
+    await RunHistoryService.instance.ensureLoaded();
+    final startedAt = DateTime.now();
+    final errors = <String>[];
+    _executor.debugMode = false;
 
     final program = AutomationProgram(
       label: '脚本 "${script.name}"',
@@ -522,10 +646,77 @@ class ScriptEngine {
     };
     _executor.onProgress = (index, total) => onProgress?.call(index, total);
     _executor.onLog = (message) => onLog?.call(message);
-    _executor.onError = (message) => onError?.call(message);
+    _executor.onError = (message) {
+      errors.add(message);
+      onError?.call(message);
+    };
 
     onLog?.call('脚本 "${script.name}" 开始执行（${script.commands.length} 条命令）');
     await _executor.run(program);
+    final failed = errors.isNotEmpty;
+    String? shot;
+    if (failed) {
+      try {
+        final size = await VisionService.instance.getScreenSize();
+        shot = await VisionService.instance
+            .saveScreenshot(0, 0, size?.width ?? 0, size?.height ?? 0);
+      } catch (_) {}
+    }
+    await RunHistoryService.instance.add(RunRecord(
+      name: script.name,
+      startedAtMs: startedAt.millisecondsSinceEpoch,
+      durationMs: DateTime.now().difference(startedAt).inMilliseconds,
+      success: !failed,
+      error: errors.join('；'),
+      screenshot: shot,
+    ));
+  }
+
+  Future<void> debugRun(ScriptModel script) async {
+    if (_executor.isRunning) return;
+    _debugIndex = 0;
+    _debugVariables = {};
+    _debugLogs.clear();
+
+    final program = AutomationProgram(
+      label: '脚本 "${script.name}"',
+      kind: 'script',
+      actions: AutomationCompiler.fromScript(script),
+      config: script.config,
+    );
+
+    _executor.debugMode = true;
+    _executor.onStatusChanged = (status) {
+      onStatusChanged?.call(switch (status) {
+        ExecutionStatus.running => ScriptStatus.running,
+        ExecutionStatus.paused => ScriptStatus.paused,
+        ExecutionStatus.idle => ScriptStatus.idle,
+      });
+      onDebugUpdate?.call();
+    };
+    _executor.onProgress = (index, total) => onProgress?.call(index, total);
+    _executor.onDebugState = (index, vars) {
+      _debugIndex = index;
+      _debugVariables = vars;
+      onDebugUpdate?.call();
+    };
+    _executor.onLog = (message) {
+      _debugLogs.add(message);
+      if (_debugLogs.length > 200) _debugLogs.removeAt(0);
+      onLog?.call(message);
+      onDebugUpdate?.call();
+    };
+    _executor.onError = (message) {
+      _debugLogs.add('错误：$message');
+      if (_debugLogs.length > 200) _debugLogs.removeAt(0);
+      onError?.call(message);
+      onDebugUpdate?.call();
+    };
+    _executor.debugStart();
+    onLog?.call('调试 "${script.name}" 开始（${script.commands.length} 条命令）');
+    await _executor.run(program);
+    _executor.debugMode = false;
+    onDebugUpdate?.call();
   }
 
   void pause() => _executor.pause();

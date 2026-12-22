@@ -1,0 +1,364 @@
+import 'package:fluent_ui/fluent_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../services/app_state.dart';
+import '../../services/trigger_service.dart';
+
+class TriggerPage extends StatelessWidget {
+  const TriggerPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final svc = state.triggerService;
+    final accent = FluentTheme.of(context).accentColor;
+    final subColor = FluentTheme.of(context).resources.textFillColorSecondary;
+    return ScaffoldPage.scrollable(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Row(children: [
+          Icon(FluentIcons.play, size: 20, color: accent),
+          const SizedBox(width: 10),
+          const Text('触发器',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          const Spacer(),
+          Button(
+            onPressed: () => _editRule(context, svc, null),
+            child: const Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(FluentIcons.add, size: 14),
+              SizedBox(width: 6),
+              Text('新建'),
+            ]),
+          ),
+        ]),
+        const SizedBox(height: 6),
+        Text('满足触发条件时自动执行动作', style: TextStyle(fontSize: 13, color: subColor)),
+        const SizedBox(height: 16),
+        if (svc.rules.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 48),
+            child: Center(
+              child: Text('还没有触发器',
+                  style: TextStyle(fontSize: 13, color: subColor)),
+            ),
+          ),
+        for (final rule in svc.rules)
+          Card(
+            padding: const EdgeInsets.all(14),
+            margin: const EdgeInsets.only(bottom: 8),
+            child: Row(children: [
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(rule.name,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 14)),
+                      const SizedBox(height: 4),
+                      Text('${rule.triggerLabel} → ${rule.actionLabel}',
+                          style: TextStyle(fontSize: 12, color: subColor)),
+                    ]),
+              ),
+              IconButton(
+                icon: const Icon(FluentIcons.edit, size: 14),
+                onPressed: () => _editRule(context, svc, rule),
+              ),
+              IconButton(
+                icon: const Icon(FluentIcons.delete, size: 14),
+                onPressed: () => svc.remove(rule.id),
+              ),
+              ToggleSwitch(
+                checked: rule.enabled,
+                onChanged: (v) {
+                  rule.enabled = v;
+                  svc.save();
+                },
+              ),
+            ]),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _editRule(
+      BuildContext context, TriggerService svc, TriggerRule? rule) async {
+    final result = await showDialog<TriggerRule>(
+      context: context,
+      builder: (ctx) => _RuleDialog(rule: rule),
+    );
+    if (result == null) return;
+    if (rule == null) {
+      await svc.add(result);
+    } else {
+      rule
+        ..name = result.name
+        ..triggerType = result.triggerType
+        ..trigger = result.trigger
+        ..actionType = result.actionType
+        ..action = result.action;
+      await svc.save();
+    }
+  }
+}
+
+const _triggerTypes = ['interval', 'image', 'color', 'ocr', 'window', 'file', 'hotkey'];
+const _actionTypes = ['run_automation', 'click', 'key', 'http', 'log'];
+
+class _RuleDialog extends StatefulWidget {
+  final TriggerRule? rule;
+  const _RuleDialog({this.rule});
+
+  @override
+  State<_RuleDialog> createState() => _RuleDialogState();
+}
+
+class _RuleDialogState extends State<_RuleDialog> {
+  late String _triggerType;
+  late String _actionType;
+  late final TextEditingController _name;
+  final Map<String, TextEditingController> _fields = {};
+
+  @override
+  void initState() {
+    super.initState();
+    final rule = widget.rule;
+    _triggerType = rule?.triggerType ?? 'interval';
+    _actionType = rule?.actionType ?? 'run_automation';
+    _name = TextEditingController(text: rule?.name ?? '');
+    final trigger = rule?.trigger ?? const <String, dynamic>{};
+    final action = rule?.action ?? const <String, dynamic>{};
+    final defaults = <String, String>{
+      'seconds': '${trigger['seconds'] ?? 5}',
+      't_name': '${trigger['name'] ?? ''}',
+      'threshold': '${trigger['threshold'] ?? 0.8}',
+      'x': '${trigger['x'] ?? 0}',
+      'y': '${trigger['y'] ?? 0}',
+      'hex': '${trigger['hex'] ?? '#FF0000'}',
+      'tolerance': '${trigger['tolerance'] ?? 40}',
+      'target': '${trigger['target'] ?? ''}',
+      'w': '${trigger['w'] ?? 0}',
+      'h': '${trigger['h'] ?? 0}',
+      'title': '${trigger['title'] ?? ''}',
+      'path': '${trigger['path'] ?? ''}',
+      'hotkey': '${trigger['hotkey'] ?? ''}',
+      'a_name': '${action['name'] ?? ''}',
+      'a_x': '${action['x'] ?? 0}',
+      'a_y': '${action['y'] ?? 0}',
+      'key': '${action['key'] ?? ''}',
+      'url': '${action['url'] ?? ''}',
+      'method': '${action['method'] ?? 'GET'}',
+      'message': '${action['message'] ?? ''}',
+    };
+    defaults.forEach((k, v) => _fields[k] = TextEditingController(text: v));
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    for (final c in _fields.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String _text(String key) => _fields[key]!.text.trim();
+  int _int(String key) => int.tryParse(_text(key)) ?? 0;
+  double _double(String key) => double.tryParse(_text(key)) ?? 0;
+
+  void _save() {
+    final trigger = <String, dynamic>{};
+    switch (_triggerType) {
+      case 'interval':
+        trigger['seconds'] = _int('seconds') <= 0 ? 5 : _int('seconds');
+        break;
+      case 'image':
+        trigger['name'] = _text('t_name');
+        trigger['threshold'] = _double('threshold');
+        break;
+      case 'color':
+        trigger['hex'] = _text('hex');
+        trigger['x'] = _int('x');
+        trigger['y'] = _int('y');
+        trigger['tolerance'] = _int('tolerance');
+        break;
+      case 'ocr':
+        trigger['target'] = _text('target');
+        trigger['x'] = _int('x');
+        trigger['y'] = _int('y');
+        trigger['w'] = _int('w');
+        trigger['h'] = _int('h');
+        break;
+      case 'window':
+        trigger['title'] = _text('title');
+        break;
+      case 'file':
+        trigger['path'] = _text('path');
+        break;
+      case 'hotkey':
+        trigger['hotkey'] = _text('hotkey');
+        break;
+    }
+    final action = <String, dynamic>{};
+    switch (_actionType) {
+      case 'run_automation':
+        action['name'] = _text('a_name');
+        break;
+      case 'click':
+        action['x'] = _int('a_x');
+        action['y'] = _int('a_y');
+        break;
+      case 'key':
+        action['key'] = _text('key');
+        break;
+      case 'http':
+        action['url'] = _text('url');
+        action['method'] = _text('method').isEmpty ? 'GET' : _text('method').toUpperCase();
+        break;
+      case 'log':
+        action['message'] = _text('message');
+        break;
+    }
+    final name = _name.text.trim().isEmpty ? '未命名触发器' : _name.text.trim();
+    Navigator.pop(
+      context,
+      TriggerRule(
+        id: widget.rule?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
+        name: name,
+        enabled: widget.rule?.enabled ?? true,
+        triggerType: _triggerType,
+        trigger: trigger,
+        actionType: _actionType,
+        action: action,
+      ),
+    );
+  }
+
+  Widget _field(String label, String key, {String? hint}) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          SizedBox(
+              width: 90,
+              child: Text(label, style: const TextStyle(fontSize: 13))),
+          Expanded(
+            child: TextBox(
+              controller: _fields[key],
+              placeholder: hint ?? '',
+            ),
+          ),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return ContentDialog(
+      title: Text(widget.rule == null ? '新建触发器' : '编辑触发器'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(children: [
+                  const SizedBox(width: 90, child: Text('名称', style: TextStyle(fontSize: 13))),
+                  Expanded(child: TextBox(controller: _name, placeholder: '触发器名称')),
+                ]),
+              ),
+              Row(children: [
+                const SizedBox(width: 90, child: Text('触发条件', style: TextStyle(fontSize: 13))),
+                Expanded(
+                  child: ComboBox<String>(
+                    value: _triggerType,
+                    items: [
+                      for (final t in _triggerTypes)
+                        ComboBoxItem(value: t, child: Text(_triggerLabel(t))),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _triggerType = v);
+                    },
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              if (_triggerType == 'interval') _field('间隔秒', 'seconds'),
+              if (_triggerType == 'image') ...[
+                _field('模板名', 't_name'),
+                _field('阈值', 'threshold'),
+              ],
+              if (_triggerType == 'color') ...[
+                _field('颜色', 'hex', hint: '#FF0000'),
+                _field('X', 'x'),
+                _field('Y', 'y'),
+                _field('容差', 'tolerance'),
+              ],
+              if (_triggerType == 'ocr') ...[
+                _field('文字', 'target'),
+                _field('X', 'x'),
+                _field('Y', 'y'),
+                _field('宽', 'w'),
+                _field('高', 'h'),
+              ],
+              if (_triggerType == 'window') _field('标题包含', 'title'),
+              if (_triggerType == 'file') _field('文件路径', 'path'),
+              if (_triggerType == 'hotkey') _field('热键', 'hotkey', hint: 'Ctrl+Alt+K'),
+              const SizedBox(height: 8),
+              Row(children: [
+                const SizedBox(width: 90, child: Text('动作', style: TextStyle(fontSize: 13))),
+                Expanded(
+                  child: ComboBox<String>(
+                    value: _actionType,
+                    items: [
+                      for (final t in _actionTypes)
+                        ComboBoxItem(value: t, child: Text(_actionLabel(t))),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _actionType = v);
+                    },
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              if (_actionType == 'run_automation') _field('自动化名', 'a_name'),
+              if (_actionType == 'click') ...[
+                _field('X', 'a_x'),
+                _field('Y', 'a_y'),
+              ],
+              if (_actionType == 'key') _field('按键', 'key', hint: 'enter'),
+              if (_actionType == 'http') ...[
+                _field('地址', 'url'),
+                _field('方法', 'method', hint: 'GET'),
+              ],
+              if (_actionType == 'log') _field('内容', 'message'),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        Button(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        FilledButton(onPressed: _save, child: const Text('保存')),
+      ],
+    );
+  }
+
+  String _triggerLabel(String t) => switch (t) {
+        'interval' => '定时',
+        'image' => '出现图像',
+        'color' => '颜色匹配',
+        'ocr' => '识别到文字',
+        'window' => '窗口出现',
+        'file' => '文件存在',
+        'hotkey' => '热键',
+        _ => t,
+      };
+
+  String _actionLabel(String t) => switch (t) {
+        'run_automation' => '运行自动化',
+        'click' => '点击',
+        'key' => '按键',
+        'http' => '发送请求',
+        'log' => '写日志',
+        _ => t,
+      };
+}

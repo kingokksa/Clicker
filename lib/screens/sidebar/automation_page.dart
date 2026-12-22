@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import '../../models/execution_config.dart';
 import '../../services/app_state.dart';
 import '../../services/automation_io.dart';
+import '../../services/run_history_service.dart';
 import '../../services/script_engine.dart';
 import '../../services/vision_template_store.dart';
 import '../../widgets/execution_config_panel.dart';
@@ -118,6 +119,7 @@ class AutomationPage extends StatelessWidget {
             subColor: subColor,
             isDark: isDark,
             onRun: () => state.runAutomation(automation),
+            onDebug: () => _debug(context, state, automation),
             onEdit: () => _edit(context, state, automation),
             onRename: () => _rename(context, state, automation),
             onExportScript: () => _exportScript(automation),
@@ -130,7 +132,66 @@ class AutomationPage extends StatelessWidget {
           ),
           const SizedBox(height: 12),
         ],
+        const SizedBox(height: 20),
+        _recentRuns(context, state),
       ],
+    );
+  }
+
+  String _formatTime(int ms) {
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    return '${d.month}-${d.day} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+  }
+
+  Widget _recentRuns(BuildContext context, AppState state) {
+    final subColor = FluentTheme.of(context).resources.textFillColorSecondary;
+    return ListenableBuilder(
+      listenable: RunHistoryService.instance,
+      builder: (context, _) {
+        final records = RunHistoryService.instance.records.take(5).toList();
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Text('最近运行',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            const Spacer(),
+            if (records.isNotEmpty)
+              IconButton(
+                icon: const Icon(FluentIcons.delete, size: 14),
+                onPressed: () => RunHistoryService.instance.clear(),
+              ),
+          ]),
+          const SizedBox(height: 6),
+          if (records.isEmpty)
+            Text('还没有运行记录', style: TextStyle(fontSize: 12, color: subColor))
+          else
+            for (final r in records)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(children: [
+                  Icon(
+                      r.success ? FluentIcons.check_mark : FluentIcons.error_badge,
+                      size: 12,
+                      color: r.success
+                          ? state.accentColor
+                          : FluentTheme.of(context).resources.systemFillColorCritical),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '${r.name}  ${_formatTime(r.startedAtMs)}  ${r.durationMs}ms${r.error.isEmpty ? '' : '  ${r.error}'}',
+                      style: const TextStyle(fontSize: 12),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (r.screenshot != null)
+                    IconButton(
+                      icon: const Icon(FluentIcons.folder_open, size: 14),
+                      onPressed: () => Process.start(
+                          'explorer.exe', [File(r.screenshot!).parent.path]),
+                    ),
+                ]),
+              ),
+        ]);
+      },
     );
   }
 
@@ -364,6 +425,123 @@ class AutomationPage extends StatelessWidget {
     }
   }
 
+  Future<void> _debug(
+      BuildContext context, AppState state, ScriptModel automation) async {
+    final engine = state.scriptEngine;
+    if (engine.isRunning) return;
+    final model = ScriptModel(
+      id: automation.id,
+      name: automation.name,
+      commands: automation.commands,
+      config: automation.config,
+    );
+    engine.debugRun(model);
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setState) {
+          engine.onDebugUpdate = () {
+            if (ctx.mounted) setState(() {});
+          };
+          final commands = automation.commands;
+          final variables = engine.debugVariables;
+          return ContentDialog(
+            title: Text('调试 · ${automation.name}'),
+            content: SizedBox(
+              width: 480,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('当前步骤：${engine.debugIndex + 1}/${commands.length}'),
+                  const SizedBox(height: 6),
+                  Text(
+                    '变量：${variables.isEmpty ? '无' : variables.entries.map((e) => '${e.key}=${e.value}').join('  ')}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 160,
+                    child: ListView.builder(
+                      itemCount: commands.length,
+                      itemBuilder: (_, i) => GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          engine.toggleBreakpoint(i);
+                          setState(() {});
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 3, horizontal: 4),
+                          color: i == engine.debugIndex
+                              ? FluentTheme.of(ctx)
+                                  .accentColor
+                                  .withValues(alpha: 0.2)
+                              : null,
+                          child: Row(children: [
+                            Text(
+                              engine.debugBreakpoints.contains(i) ? '●' : '○',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '${i + 1}. ${ScriptEngine.formatScript([commands[i]]).replaceAll('\n', ' ')}',
+                                style: const TextStyle(fontSize: 12),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text('日志',
+                      style: TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w600)),
+                  SizedBox(
+                    height: 90,
+                    child: SingleChildScrollView(
+                      child: Text(engine.debugLogs.join('\n'),
+                          style: const TextStyle(fontSize: 11)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              Button(
+                onPressed: () {
+                  engine.debugStep();
+                  setState(() {});
+                },
+                child: const Text('单步'),
+              ),
+              Button(
+                onPressed: () {
+                  engine.debugContinue();
+                  setState(() {});
+                },
+                child: const Text('继续'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  engine.stop();
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+                child: const Text('停止'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    engine.onDebugUpdate = null;
+    engine.stop();
+  }
+
   Future<void> _rename(
       BuildContext context, AppState state, ScriptModel automation) async {
     final controller = TextEditingController(text: automation.name);
@@ -484,6 +662,7 @@ class _AutomationCard extends StatelessWidget {
   final Color subColor;
   final bool isDark;
   final VoidCallback onRun;
+  final VoidCallback onDebug;
   final VoidCallback onEdit;
   final VoidCallback onRename;
   final VoidCallback onExportScript;
@@ -497,6 +676,7 @@ class _AutomationCard extends StatelessWidget {
     required this.subColor,
     required this.isDark,
     required this.onRun,
+    required this.onDebug,
     required this.onEdit,
     required this.onRename,
     required this.onExportScript,
@@ -551,6 +731,15 @@ class _AutomationCard extends StatelessWidget {
               Icon(FluentIcons.play, size: 14),
               SizedBox(width: 6),
               Text('运行'),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          Button(
+            onPressed: engineEnabled && automation.enabled ? onDebug : null,
+            child: const Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(FluentIcons.bug, size: 14),
+              SizedBox(width: 6),
+              Text('调试'),
             ]),
           ),
           const SizedBox(width: 8),

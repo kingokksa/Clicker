@@ -60,6 +60,20 @@
       "minAppVersion": 1
     },
     {
+      "id": "trigger",
+      "name": "触发器",
+      "version": "1.0.0",
+      "author": "Clicker",
+      "description": "满足条件时自动执行动作",
+      "category": "automation",
+      "platforms": ["windows", "linux", "macos"],
+      "type": "dart",
+      "dartPluginId": "trigger",
+      "icon": "play",
+      "size": 0,
+      "minAppVersion": 1
+    },
+    {
       "id": "theme_center",
       "name": "主题中心",
       "version": "1.0.0",

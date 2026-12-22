@@ -1,3 +1,4 @@
+import 'api_audit.dart';
 import 'api_schema.dart';
 
 const String apiVersion = '1.0.0';
@@ -151,6 +152,7 @@ class ApiAction {
 class ApiActionRegistry {
   final Map<String, ApiAction> _byName = {};
   final List<ApiAction> _ordered = [];
+  bool Function(ApiAction action)? allow;
 
   void register(ApiAction action) {
     if (_byName.containsKey(action.name)) {
@@ -189,13 +191,26 @@ class ApiActionRegistry {
       throw ApiError.notFound('未知能力 "$name"',
           hint: '调用 system_capabilities 可获取全部能力清单');
     }
+    final guard = allow;
+    if (guard != null && !guard(action)) {
+      throw ApiError('forbidden', '只读模式已开启，不能调用 ${action.name}',
+          hint: '关闭只读模式后重试');
+    }
     final normalized = normalizeArgs(action.inputSchema, args);
     final errors = validateAgainstSchema(action.inputSchema, normalized);
     if (errors.isNotEmpty) {
       throw ApiError.invalidArgument(errors.join('；'),
           hint: '${action.name} 接受的参数：${describeSchemaParams(action.inputSchema)}');
     }
-    return await action.handler(normalized);
+    final sw = Stopwatch()..start();
+    try {
+      final result = await action.handler(normalized);
+      ApiAudit.instance.record(name, normalized, true, '', sw.elapsedMilliseconds);
+      return result;
+    } catch (e) {
+      ApiAudit.instance.record(name, normalized, false, e.toString(), sw.elapsedMilliseconds);
+      rethrow;
+    }
   }
 
   Map<String, dynamic> describeAll() => {
