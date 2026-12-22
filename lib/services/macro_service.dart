@@ -1,67 +1,24 @@
 
 import 'dart:async';
-import 'dart:ffi';
 import 'dart:io';
-import 'package:ffi/ffi.dart';
 import '../models/clicker_config.dart';
 import '../models/macro_model.dart';
+import 'action_executor.dart';
+import 'automation_compiler.dart';
 import 'platform/platform_input.dart';
 import 'platform/windows_input.dart';
 import 'platform/android_input.dart';
 import 'raw_input_service.dart';
-import 'plugin/plugin_manager.dart';
-
-void _playSystemSound() {
-  if (!Platform.isWindows) return;
-  final user32 = DynamicLibrary.open('user32.dll');
-  final messageBeep = user32.lookupFunction<Int32 Function(Int32), int Function(int)>('MessageBeep');
-  messageBeep(0);
-}
-
-void _playWavFile(String path) {
-  if (!Platform.isWindows) return;
-  final winmm = DynamicLibrary.open('winmm.dll');
-  final playSound = winmm.lookupFunction<
-      Int32 Function(Pointer<Utf16> pszSound, IntPtr hmod, Uint32 fdwSound),
-      int Function(Pointer<Utf16> pszSound, int hmod, int fdwSound)
-  >('PlaySoundW');
-  final pathPtr = path.toNativeUtf16();
-  try {
-    playSound(pathPtr, 0, 0x00020000 | 0x0001 | 0x0002);
-  } finally {
-    calloc.free(pathPtr);
-  }
-}
-
-Future<void> _playMacroSound(SoundConfig config, {required bool isStart}) async {
-  final enabled = isStart ? config.startEnabled : config.endEnabled;
-  if (!enabled) return;
-  final path = isStart ? config.startPath : config.endPath;
-  if (path.isEmpty) {
-    _playSystemSound();
-  } else {
-    try {
-      final file = File(path);
-      if (await file.exists()) {
-        _playWavFile(path);
-      } else {
-        _playSystemSound();
-      }
-    } catch (_) {
-      _playSystemSound();
-    }
-  }
-}
 
 enum MacroStatus { idle, recording, paused, playing }
 
 class MacroService {
   final PlatformInput _input;
+  final ActionExecutor _executor;
 
   MacroStatus _status = MacroStatus.idle;
   final List<MacroEvent> _recordingBuffer = [];
   int _recordStartMs = 0;
-  Timer? _playbackTimer;
 
   bool recordMouseMove = false;
   StreamSubscription<(int, int)>? _rawMoveSub;
@@ -70,8 +27,7 @@ class MacroService {
   int _pendingMoveDy = 0;
   int _pendingMoveMs = 0;
 
-  MacroModel? _currentMacro;
-  int _currentRepeat = 0;
+  bool _playing = false;
   final Set<String> _heldKeys = {};
   final Set<String> _heldMouseButtons = {};
 
@@ -83,13 +39,13 @@ class MacroService {
 
   ClickerConfig? Function()? getConfig;
 
-  MacroService(this._input);
+  MacroService(this._input, this._executor);
 
-  MacroStatus get status => _status;
+  MacroStatus get status => _playing ? MacroStatus.playing : _status;
   List<MacroEvent> get recordingEvents => List.unmodifiable(_recordingBuffer);
   bool get isRecording => _status == MacroStatus.recording || _status == MacroStatus.paused;
   bool get isPaused => _status == MacroStatus.paused;
-  bool get isPlaying => _status == MacroStatus.playing;
+  bool get isPlaying => _playing;
 
 
   Future<void> startRecording() async {
@@ -464,249 +420,42 @@ class MacroService {
     onStatusChanged?.call(_status);
   }
 
-
-  final Set<String> _heldPlaybackKeys = {};
-  final Set<String> _heldPlaybackMouseButtons = {};
-
   Future<void> playMacro(MacroModel macro) async {
-    if (_status != MacroStatus.idle) return;
+    if (_executor.isRunning) return;
 
-    _currentMacro = macro;
-    _status = MacroStatus.playing;
-    _heldPlaybackKeys.clear();
-    _heldPlaybackMouseButtons.clear();
-
-    final bgEnabled = PluginManager.instance.isEnabled('background_execution');
-    if (_input is WindowsInput && macro.backgroundMode && bgEnabled) {
-      int hwnd = macro.backgroundTargetHwnd;
-      if (hwnd == 0) {
-        final config = getConfig?.call();
-        if (config != null) {
-          hwnd = config.targetHwnd;
-        }
+    _playing = true;
+    _executor.onStatusChanged = (status) {
+      _playing = status != ExecutionStatus.idle;
+      if (_playing) {
+        onStatusChanged?.call(MacroStatus.playing);
+      } else {
+        _status = MacroStatus.idle;
+        onStatusChanged?.call(MacroStatus.idle);
       }
-      if (hwnd != 0) {
-        (_input).setBackgroundMode(true, hwnd: hwnd);
-      }
-    }
+    };
+    _executor.onProgress = (index, total) => onPlaybackProgress?.call(index, total);
+    _executor.onError = (message) => onError?.call(message);
 
-    onStatusChanged?.call(_status);
-    _currentRepeat = 0;
+    onStatusChanged?.call(MacroStatus.playing);
 
-    if (macro.soundEnabled) {
-      final config = getConfig?.call();
-      if (config != null && config.soundFeedbackEnabled) {
-        _playMacroSound(config.soundFeedbackMacro, isStart: true);
-      }
-    }
+    final program = AutomationProgram(
+      label: '宏 "${macro.name}"',
+      kind: 'macro',
+      actions: AutomationCompiler.fromMacro(macro),
+      config: macro.executionConfig,
+    );
 
-    await _executePlayback();
-  }
-
-  Future<void> _executePlayback() async {
-    if (_status != MacroStatus.playing || _currentMacro == null) return;
-
-    final macro = _currentMacro!;
-    final events = macro.events;
-    final speedMultiplier = 1.0 / macro.speed;
-    final totalRepeats = macro.repeatCount == 0 ? null : macro.repeatCount;
-
-    final clock = Stopwatch()..start();
-    int deadlineMs = 0;
-
-    for (_currentRepeat = 0;
-        totalRepeats == null || _currentRepeat < totalRepeats;
-        _currentRepeat++) {
-      if (_status != MacroStatus.playing) break;
-
-      for (int i = 0; i < events.length; i++) {
-        if (_status != MacroStatus.playing) break;
-
-        onPlaybackProgress?.call(i + 1, events.length);
-
-        final event = events[i];
-
-        if (i > 0) {
-          final prevEvent = events[i - 1];
-          int delay;
-          if (prevEvent.waitMs > 0) {
-            delay = (prevEvent.waitMs * speedMultiplier).round();
-          } else {
-            delay = ((event.timestampMs - events[i - 1].timestampMs) *
-                    speedMultiplier)
-                .round();
-          }
-          deadlineMs += delay;
-          deadlineMs += (prevEvent.holdMs / 2 * speedMultiplier).round();
-        }
-
-        final remainMs = deadlineMs - clock.elapsedMilliseconds;
-        if (remainMs > 0) {
-          await Future.delayed(Duration(milliseconds: remainMs));
-        } else {
-          deadlineMs = clock.elapsedMilliseconds;
-        }
-
-        if (_status != MacroStatus.playing) break;
-
-        if (_input is WindowsInput && (_input).isBackgroundMode) {
-          if (!(_input).isBackgroundWindowValid()) {
-            onError?.call('目标窗口已关闭，宏已停止');
-            stopPlayback();
-            break;
-          }
-        }
-
-        await _executeEvent(event);
-
-        if (event.holdMs > 0) {
-          deadlineMs += (event.holdMs / 2 * speedMultiplier).round();
-        }
-
-        if (_status != MacroStatus.playing) break;
-      }
-    }
-
-    stopPlayback();
-  }
-
-  Future<void> _executeEvent(MacroEvent event) async {
-    final isMobile = Platform.isAndroid || Platform.isIOS;
-    switch (event.type) {
-      case MacroEventType.mouseDown:
-        final btn = event.button ?? 'left';
-        if (isMobile && btn == 'longPress') {
-          await _input.touchLongPress(
-            x: event.x ?? -1,
-            y: event.y ?? -1,
-            durationMs: event.holdMs > 0 ? event.holdMs : 1000,
-          );
-        } else {
-          _heldPlaybackMouseButtons.add(btn);
-          await _input.mouseDown(
-            x: event.x ?? -1,
-            y: event.y ?? -1,
-            button: btn,
-          );
-        }
-        break;
-
-      case MacroEventType.mouseUp:
-        final btn = event.button ?? 'left';
-        if (isMobile && btn == 'longPress') {
-        } else {
-          _heldPlaybackMouseButtons.remove(btn);
-          await _input.mouseUp(
-            x: event.x ?? -1,
-            y: event.y ?? -1,
-            button: btn,
-          );
-        }
-        break;
-
-      case MacroEventType.click:
-        final btn = event.button ?? 'left';
-        if (isMobile && btn == 'longPress') {
-          await _input.touchLongPress(
-            x: event.x ?? -1,
-            y: event.y ?? -1,
-            durationMs: event.holdMs > 0 ? event.holdMs : 1000,
-          );
-        } else {
-          await _input.mouseClick(
-            x: event.x ?? -1,
-            y: event.y ?? -1,
-            button: btn,
-            holdMs: event.holdMs,
-          );
-        }
-        break;
-
-      case MacroEventType.keyPress:
-        if (event.key != null) {
-          _heldPlaybackKeys.add(event.key!);
-          await _input.keyPress(event.key!);
-        }
-        break;
-
-      case MacroEventType.keyRelease:
-        if (event.key != null) {
-          _heldPlaybackKeys.remove(event.key!);
-          await _input.keyRelease(event.key!);
-        }
-        break;
-
-      case MacroEventType.scroll:
-        await _input.mouseScroll(
-          dx: event.scrollDx ?? 0,
-          dy: event.scrollDy ?? 0,
-        );
-        break;
-
-      case MacroEventType.drag:
-        await _input.mouseDrag(
-          startX: event.x ?? 0, startY: event.y ?? 0,
-          endX: event.endX ?? 0, endY: event.endY ?? 0,
-          durationMs: event.durationMs ?? 300,
-        );
-        break;
-
-      case MacroEventType.swipe:
-        await _input.mouseSwipe(
-          startX: event.x ?? 0, startY: event.y ?? 0,
-          endX: event.endX ?? 0, endY: event.endY ?? 0,
-          durationMs: event.durationMs ?? 200,
-        );
-        break;
-
-      case MacroEventType.mouseMoveBy:
-        await _input.mouseMoveBy(event.x ?? 0, event.y ?? 0);
-        break;
-
-      case MacroEventType.wait:
-        break;
-    }
+    await _executor.run(program);
+    _playing = false;
   }
 
   void stopPlayback() {
-    _playbackTimer?.cancel();
-    _playbackTimer = null;
-    final macro = _currentMacro;
-    _currentMacro = null;
-    _currentRepeat = 0;
-    final wasPlaying = _status == MacroStatus.playing;
-    _status = MacroStatus.idle;
-    if (_input is WindowsInput) {
-      (_input).setBackgroundMode(false);
-    }
-    if (wasPlaying) {
-      _releaseAllKeys();
-      if (macro?.soundEnabled ?? false) {
-        final config = getConfig?.call();
-        if (config != null && config.soundFeedbackEnabled) {
-          _playMacroSound(config.soundFeedbackMacro, isStart: false);
-        }
-      }
+    _executor.stop();
+    if (_playing) {
+      _playing = false;
+      _status = MacroStatus.idle;
       onStatusChanged?.call(_status);
     }
-  }
-
-  void _releaseAllKeys() {
-    for (final key in _heldPlaybackKeys.toList()) {
-      _input.keyRelease(key);
-    }
-    _heldPlaybackKeys.clear();
-    const safetyKeys = [
-      'Shift', 'Ctrl', 'Alt', 'Win',
-      'Enter', 'Space', 'Tab', 'Escape', 'Backspace', 'Delete',
-    ];
-    for (final key in safetyKeys) {
-      _input.keyRelease(key);
-    }
-    for (final btn in _heldPlaybackMouseButtons.toList()) {
-      _input.mouseUp(x: -1, y: -1, button: btn);
-    }
-    _heldPlaybackMouseButtons.clear();
   }
 
   void dispose() {

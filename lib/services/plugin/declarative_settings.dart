@@ -63,14 +63,14 @@ class _DeclarativePluginPageState extends State<_DeclarativePluginPage> {
           Text('v${manifest.version}',
               style: TextStyle(
                   fontSize: 12,
-                  color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+                  color: FluentTheme.of(context).resources.textFillColorSecondary)),
         ]),
         if (manifest.description.isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(manifest.description,
               style: TextStyle(
                   fontSize: 13,
-                  color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+                  color: FluentTheme.of(context).resources.textFillColorSecondary)),
         ],
         const SizedBox(height: 20),
 
@@ -97,7 +97,7 @@ class _DeclarativePluginPageState extends State<_DeclarativePluginPage> {
                     Text(commandId,
                         style: TextStyle(
                             fontSize: 11,
-                            color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+                            color: FluentTheme.of(context).resources.textFillColorSecondary)),
                   ],
                 )),
                 FilledButton(
@@ -137,7 +137,7 @@ class _DeclarativePluginPageState extends State<_DeclarativePluginPage> {
       SizedBox(width: 80, child: Text(label,
           style: TextStyle(
               fontSize: 12,
-              color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A)))),
+              color: FluentTheme.of(context).resources.textFillColorSecondary))),
       Expanded(child: Text(value, style: const TextStyle(fontSize: 12))),
     ]),
   );
@@ -160,7 +160,7 @@ class _DeclarativePluginPageState extends State<_DeclarativePluginPage> {
               Text(def.description!,
                   style: TextStyle(
                       fontSize: 11,
-                      color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+                      color: FluentTheme.of(context).resources.textFillColorSecondary)),
             ],
           ],
         ),
@@ -176,6 +176,7 @@ class _DeclarativePluginPageState extends State<_DeclarativePluginPage> {
           onChanged: (v) => _update(def, v),
         );
       case SettingType.number:
+      case SettingType.slider:
         return SizedBox(
           width: 120,
           child: TextBox(
@@ -190,19 +191,6 @@ class _DeclarativePluginPageState extends State<_DeclarativePluginPage> {
                 _update(def, def.precision == 0 ? v.round() : v);
               }
             },
-          ),
-        );
-      case SettingType.slider:
-        return SizedBox(
-          width: 200,
-          child: Slider(
-            value: ((value as num?)?.toDouble() ?? def.min ?? 0)
-                .clamp(def.min ?? 0, def.max ?? 100),
-            min: def.min ?? 0,
-            max: def.max ?? 100,
-            divisions: def.max != null && def.min != null ? (def.max! - def.min!).round() : null,
-            label: '$value${def.unit ?? ''}',
-            onChanged: (v) => _update(def, def.precision == 0 ? v.round() : v),
           ),
         );
       case SettingType.text:

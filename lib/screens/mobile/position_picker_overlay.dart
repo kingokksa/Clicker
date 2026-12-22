@@ -14,7 +14,6 @@ class PositionPickerOverlay extends StatelessWidget {
         GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapDown: (details) {
-            final renderBox = context.findRenderObject() as RenderBox;
             final localPos = details.localPosition;
             final screenSize = MediaQuery.of(context).size;
             final x = (localPos.dx / screenSize.width * screenSize.width).round();

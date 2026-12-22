@@ -6,13 +6,15 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData, Color, Pla
 import '../models/clicker_config.dart';
 import '../models/hold_trigger_key.dart';
 import '../models/hotkey_config.dart';
-import '../models/macro_model.dart';
 import '../services/click_service.dart';
 import '../services/macro_service.dart';
 import '../services/hotkey_service.dart';
 import '../services/storage_service.dart';
 import '../services/window_detect_service.dart';
 import '../services/script_engine.dart';
+import '../services/action_executor.dart';
+import '../services/condition_evaluator.dart';
+import '../services/automation_compiler.dart';
 import '../services/raw_input_service.dart';
 import 'api/api_action.dart';
 import 'api/api_capabilities.dart';
@@ -33,7 +35,10 @@ import 'package:window_manager/window_manager.dart';
 class AppState extends ChangeNotifier {
   static final StreamController<void> _emergencyStopController = StreamController<void>.broadcast();
   static Stream<void> get onEmergencyStopSignal => _emergencyStopController.stream;
-  static void broadcastEmergencyStop() { _emergencyStopController.add(null); }
+  static void broadcastEmergencyStop() {
+    _emergencyStopController.add(null);
+    PluginHost.instance.events.emit('emergencyStop');
+  }
 
   late final StorageService _storage;
   late final PlatformInput _platformInput;
@@ -42,8 +47,11 @@ class AppState extends ChangeNotifier {
   late final HotkeyService _hotkeyService;
   late final WindowDetectService _windowDetectService;
   late final ScriptEngine _scriptEngine;
+  late final ActionExecutor _actionExecutor;
+  late final ConditionEvaluator _conditionEvaluator;
   late final ApiActionRegistry _apiRegistry;
   late final ApiServer _apiServer;
+  bool _pluginUserInputMonitor = false;
 
   ClickerConfig _clickerConfig = ClickerConfig();
   HotkeyConfig _hotkeyConfig = HotkeyConfig();
@@ -70,10 +78,8 @@ class AppState extends ChangeNotifier {
 
   final ValueNotifier<int> clickCountNotifier = ValueNotifier<int>(0);
 
-  List<MacroModel> _macros = [];
+  List<ScriptModel> _automations = [];
   List<String> _profiles = [];
-
-  List<ScriptModel> _scripts = [];
 
   final List<WindowRule> _windowRules = [];
 
@@ -107,18 +113,17 @@ class AppState extends ChangeNotifier {
     _macroError = '';
     notifyListeners();
   }
-  List<MacroModel> get macros => List.unmodifiable(_macros);
+  List<ScriptModel> get automations => List.unmodifiable(_automations);
   List<String> get profiles => List.unmodifiable(_profiles);
   bool get isClickerRunning => _clickerStatus == ClickerStatus.running;
   bool get isRecording => _macroStatus == MacroStatus.recording || _macroStatus == MacroStatus.paused;
   bool get isPaused => _macroStatus == MacroStatus.paused;
-  bool get isPlaying => _macroStatus == MacroStatus.playing;
+  bool get isPlaying => _scriptEngine.isRunning;
   PlatformInput get platformInput => _platformInput;
   WindowDetectService get windowDetectService => _windowDetectService;
   ScriptEngine get scriptEngine => _scriptEngine;
   ApiActionRegistry get apiRegistry => _apiRegistry;
   ApiServer get apiServer => _apiServer;
-  List<ScriptModel> get scripts => List.unmodifiable(_scripts);
   List<WindowRule> get windowRules => List.unmodifiable(_windowRules);
   List<HoldTriggerKey> get holdTriggerKeys => List.unmodifiable(_holdTriggerKeys);
   int get remoteControlPort => _remoteControlPort;
@@ -130,6 +135,7 @@ class AppState extends ChangeNotifier {
     try {
       _storage = StorageService();
       await _storage.init();
+      await KeyAliasService.instance.ensureLoaded();
 
       if (Platform.isWindows) {
         _platformInput = WindowsInput();
@@ -159,8 +165,22 @@ class AppState extends ChangeNotifier {
 
       _clickService = ClickService(_platformInput);
       _clickService.updateConfig(_clickerConfig);
+      _clickService.onConfigChanged = setClickerConfig;
 
-      _macroService = MacroService(_platformInput);
+      _conditionEvaluator = ConditionEvaluator();
+      _actionExecutor = ActionExecutor(_platformInput);
+      _actionExecutor.getConfig = () => _clickerConfig;
+      _actionExecutor.evaluateCondition = _conditionEvaluator.evaluate;
+      _actionExecutor.doStartClicker = () async => _clickService.start();
+      _actionExecutor.doStopClicker = () async => _clickService.stop();
+      _actionExecutor.doStopAll = () async {
+        _clickService.stop();
+        _scriptEngine.stop();
+      };
+      _actionExecutor.resolveMacro = _resolveAutomationProgram;
+      _actionExecutor.resolveScript = _resolveAutomationProgram;
+
+      _macroService = MacroService(_platformInput, _actionExecutor);
       _macroService.getConfig = () => _clickerConfig;
       _macroService.recordMouseMove = _macroRecordMouseMove;
 
@@ -176,18 +196,18 @@ class AppState extends ChangeNotifier {
         notifyListeners();
       };
 
-      _scriptEngine = ScriptEngine();
-      _scriptEngine.doClick = (x, y, button) => _platformInput.mouseClick(x: x, y: y, button: button);
-      _scriptEngine.doMove = (x, y) => _platformInput.mouseMove(x, y);
-      _scriptEngine.doKeyPress = (key) => _platformInput.keyPress(key);
-      _scriptEngine.doKeyRelease = (key) => _platformInput.keyRelease(key);
-      _scriptEngine.doScroll = (dx, dy) => _platformInput.mouseScroll(dx: dx, dy: dy);
-      _scriptEngine.doType = (text, delayMs) => _platformInput.keyType(text, delayMs: delayMs);
-      _scriptEngine.doStartClicker = () async => _clickService.start();
-      _scriptEngine.doStopClicker = () async => _clickService.stop();
+      _scriptEngine = ScriptEngine(_actionExecutor);
       _scriptEngine.onStatusChanged = (_) => notifyListeners();
       _scriptEngine.onLog = (_) {};
-      _scriptEngine.onError = (_) {};
+      _scriptEngine.onError = (message) {
+        _macroError = message;
+        notifyListeners();
+      };
+      _scriptEngine.onProgress = (index, total) {
+        _playbackEventIndex = index;
+        _playbackTotalEvents = total;
+        notifyListeners();
+      };
 
       _apiRegistry = buildApiRegistry(this);
       _apiServer = ApiServer(registry: _apiRegistry, port: _remoteControlPort);
@@ -208,6 +228,7 @@ class AppState extends ChangeNotifier {
 
       RawInputService.instance.onUserInput = (kind, vk, message, delta) {
         _clickService.noteUserInput();
+        PluginHost.instance.events.emit('userInput');
       };
 
       _platformInput.onFastClickerStopped = (count, generation) {
@@ -223,12 +244,6 @@ class AppState extends ChangeNotifier {
 
       _macroService.onRecordingUpdate = (count) {
         _recordingEventCount = count;
-        notifyListeners();
-      };
-
-      _macroService.onPlaybackProgress = (index, total) {
-        _playbackEventIndex = index;
-        _playbackTotalEvents = total;
         notifyListeners();
       };
 
@@ -257,21 +272,30 @@ class AppState extends ChangeNotifier {
       };
       _hotkeyService.onEmergencyStop = () {
         _clickService.stop();
-        _macroService.stopPlayback();
+        _scriptEngine.stop();
         _macroService.cancelRecording();
         broadcastEmergencyStop();
         notifyListeners();
       };
       _hotkeyService.onPlayMacro = () {
-        if (_macros.isNotEmpty && !_macroService.isPlaying) {
-          _macroService.playMacro(_macros.first);
+        if (_automations.isNotEmpty && !_scriptEngine.isRunning) {
+          _scriptEngine.run(_automations.first);
         }
       };
-      _hotkeyService.onPlayMacroById = (macroId) {
-        if (_macroService.isPlaying) return;
-        final macro = _macros.where((m) => m.id == macroId).firstOrNull;
-        if (macro != null) {
-          _macroService.playMacro(macro);
+      _hotkeyService.onAutomationHotkey = (slot) {
+        if (!_clickerConfig.scriptEngineEnabled) return;
+        if (_scriptEngine.isRunning) return;
+        final prefixes = [
+          HotkeyService.macroSlotPrefix,
+          HotkeyService.scriptSlotPrefix,
+        ];
+        for (final prefix in prefixes) {
+          if (!slot.startsWith(prefix)) continue;
+          final id = slot.substring(prefix.length);
+          final automation =
+              _automations.where((a) => a.id == id).firstOrNull;
+          if (automation != null) _scriptEngine.run(automation);
+          return;
         }
       };
       _hotkeyService.onHoldTriggerStart = () {
@@ -289,7 +313,6 @@ class AppState extends ChangeNotifier {
           _clickService.toggle();
         }
       };
-
       _hotkeyService.start();
 
       _initScheduleController();
@@ -303,10 +326,9 @@ class AppState extends ChangeNotifier {
         _keyCaptureCompleter = null;
       };
 
-      _macros = await _storage.loadAllMacros();
-      _scripts = await _storage.loadAllScripts();
+      _automations = await _storage.loadAllAutomations();
 
-      await _hotkeyService.reregisterAllMacroHotkeys(_macros);
+      await _reregisterAutomationHotkeys();
 
       PluginHost.instance.setServices(PluginHostServices(
         mouseDown: (x, y, button) =>
@@ -316,6 +338,7 @@ class AppState extends ChangeNotifier {
         keyDown: (key) => _platformInput.keyPress(key),
         keyUp: (key) => _platformInput.keyRelease(key),
         moveCursor: (x, y) => _platformInput.mouseMove(x, y),
+        moveCursorBy: (dx, dy) => _platformInput.mouseMoveBy(dx, dy),
         scroll: (dx, dy) => _platformInput.mouseScroll(dx: dx, dy: dy),
         captureScreen: (x, y, w, h) =>
             VisionService.instance.captureScreenRect(x, y, w, h),
@@ -326,6 +349,15 @@ class AppState extends ChangeNotifier {
             (await Clipboard.getData('text/plain'))?.text,
         writeClipboard: (text) =>
             Clipboard.setData(ClipboardData(text: text)),
+        registerHotkey: (slot, hotkey, handler) =>
+            _hotkeyService.registerDynamicHotkey(slot, hotkey, handler),
+        unregisterHotkey: (slot) =>
+            _hotkeyService.unregisterDynamicHotkey(slot),
+        setUserInputMonitor: (enabled) {
+          _pluginUserInputMonitor = enabled;
+          _syncUserInputMonitor();
+        },
+        notifyHostChanged: notifyListeners,
       ));
       await PluginManager.instance.initialize();
 
@@ -351,8 +383,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _syncUserInputMonitor() async {
-    final want = _clickerConfig.userInterventionEnabled &&
-        _clickerStatus == ClickerStatus.running;
+    final want = (_clickerConfig.userInterventionEnabled &&
+            _clickerStatus == ClickerStatus.running) ||
+        _pluginUserInputMonitor;
     if (!want && !RawInputService.instance.monitoring) return;
     await RawInputService.instance.setUserInputMonitor(want);
   }
@@ -394,44 +427,74 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setScriptEngineEnabled(bool enabled) {
+  Future<void> setScriptEngineEnabled(bool enabled) async {
     _clickerConfig = _clickerConfig.copyWith(scriptEngineEnabled: enabled);
     _storage.saveClickerConfig(_clickerConfig);
     if (!enabled && _scriptEngine.status == ScriptStatus.running) {
       _scriptEngine.stop();
     }
+    await _reregisterAutomationHotkeys();
     notifyListeners();
   }
 
-  Future<void> addScript(ScriptModel script) async {
-    _scripts.insert(0, script);
-    await _storage.saveScript(script);
+  Future<void> addAutomation(ScriptModel automation) async {
+    _automations.insert(0, automation);
+    await _storage.saveAutomation(automation);
+    await _reregisterAutomationHotkeys();
     notifyListeners();
   }
 
-  Future<void> updateScript(ScriptModel script) async {
-    final index = _scripts.indexWhere((s) => s.id == script.id);
+  Future<void> updateAutomation(ScriptModel automation) async {
+    final index =
+        _automations.indexWhere((a) => a.id == automation.id);
     if (index < 0) {
-      await addScript(script);
+      await addAutomation(automation);
       return;
     }
-    _scripts[index] = script;
-    await _storage.saveScript(script);
+    _automations[index] = automation;
+    await _storage.saveAutomation(automation);
+    await _reregisterAutomationHotkeys();
     notifyListeners();
   }
 
-  Future<void> removeScript(String id) async {
-    _scripts.removeWhere((s) => s.id == id);
-    await _storage.deleteScript(id);
+  Future<void> removeAutomation(String id) async {
+    _automations.removeWhere((a) => a.id == id);
+    await _storage.deleteAutomation(id);
+    await _reregisterAutomationHotkeys();
     notifyListeners();
   }
 
-  Future<void> runScript(ScriptModel script) async {
-    await _scriptEngine.run(script);
+  Future<void> runAutomation(ScriptModel automation) async {
+    await _scriptEngine.run(automation);
   }
 
-  void stopScript() {
+  void stopAutomation() {
     _scriptEngine.stop();
+  }
+
+  Future<void> _reregisterAutomationHotkeys() async {
+    final slots = <String, String>{};
+    if (_clickerConfig.scriptEngineEnabled) {
+      for (final automation in _automations) {
+        final hotkey = automation.hotkey;
+        if (!automation.enabled || hotkey == null || hotkey.isEmpty) continue;
+        slots['${HotkeyService.macroSlotPrefix}${automation.id}'] = hotkey;
+      }
+    }
+    await _hotkeyService.reregisterAutomationHotkeys(slots);
+  }
+
+  AutomationProgram? _resolveAutomationProgram(String target) {
+    final automation = _automations
+        .where((a) => a.id == target || a.name == target)
+        .firstOrNull;
+    if (automation == null) return null;
+    return AutomationProgram(
+      label: '自动化 "${automation.name}"',
+      kind: 'automation',
+      actions: AutomationCompiler.fromScript(automation),
+      config: automation.config,
+    );
   }
 
   Future<void> setRemoteControlEnabled(bool enabled) async {
@@ -461,56 +524,20 @@ class AppState extends ChangeNotifier {
 
   void pauseRecording() => _macroService.pauseRecording();
 
-  Future<void> stopRecording({String name = '录制的宏'}) async {
+  Future<void> stopRecording({String name = '录制'}) async {
     final macro = _macroService.stopRecording(name: name);
-    await _storage.saveMacro(macro);
-    _macros.insert(0, macro);
-    await _hotkeyService.reregisterAllMacroHotkeys(_macros);
-    notifyListeners();
+    final automation = ScriptModel(
+      id: macro.id,
+      name: macro.name,
+      commands: AutomationCompiler.macroEventsToCommands(macro.events),
+      enabled: macro.enabled,
+      createdAt: macro.createdAt,
+      config: macro.executionConfig,
+    );
+    await addAutomation(automation);
   }
 
   void cancelRecording() => _macroService.cancelRecording();
-
-  Future<void> playMacro(MacroModel macro) async {
-    await _macroService.playMacro(macro);
-  }
-
-  void stopMacro() => _macroService.stopPlayback();
-
-  Future<void> deleteMacro(MacroModel macro) async {
-    await _storage.deleteMacro(macro.id);
-    _macros.removeWhere((m) => m.id == macro.id);
-    await _hotkeyService.reregisterAllMacroHotkeys(_macros);
-    notifyListeners();
-  }
-
-  Future<void> renameMacro(MacroModel macro, String newName) async {
-    final updated = macro.copyWith(name: newName);
-    await _storage.saveMacro(updated);
-    final idx = _macros.indexWhere((m) => m.id == macro.id);
-    if (idx >= 0) {
-      _macros[idx] = updated;
-      notifyListeners();
-    }
-  }
-
-  Future<void> saveMacroFromBuilder(MacroModel macro) async {
-    await _storage.saveMacro(macro);
-    _macros.insert(0, macro);
-    notifyListeners();
-  }
-
-  Future<void> updateMacro(MacroModel macro) async {
-    final idx = _macros.indexWhere((m) => m.id == macro.id);
-    if (idx >= 0) {
-      _macros[idx] = macro;
-    } else {
-      _macros.insert(0, macro);
-    }
-    await _storage.saveMacro(macro);
-    await _hotkeyService.reregisterAllMacroHotkeys(_macros);
-    notifyListeners();
-  }
 
 
   void setHotkeyConfig(HotkeyConfig config) {
@@ -647,8 +674,7 @@ class AppState extends ChangeNotifier {
         _macroRecordMouseMove = result.macroRecordMouseMove!;
         _macroService.recordMouseMove = _macroRecordMouseMove;
       }
-      _macros = await _storage.loadAllMacros();
-      _scripts = await _storage.loadAllScripts();
+      _automations = await _storage.loadAllAutomations();
       _profiles = _storage.listProfiles();
       if (result.holdTriggerKeys != null) {
         _holdTriggerKeys = result.holdTriggerKeys!;
@@ -797,12 +823,25 @@ class _AppScheduleActions extends ScheduleActions {
 
   @override
   void playMacro(String? macroId) {
-    final macro = state._macros.where((m) => m.id == macroId).firstOrNull;
-    if (macro != null) state._macroService.playMacro(macro);
+    final automation =
+        state._automations.where((a) => a.id == macroId).firstOrNull;
+    if (automation != null) state._scriptEngine.run(automation);
   }
 
   @override
   void stopMacro() {
-    if (state._macroService.isPlaying) state._macroService.stopPlayback();
+    if (state._scriptEngine.isRunning) state._scriptEngine.stop();
+  }
+
+  @override
+  void runScript(String? scriptId) {
+    final automation =
+        state._automations.where((a) => a.id == scriptId).firstOrNull;
+    if (automation != null) state._scriptEngine.run(automation);
+  }
+
+  @override
+  void stopScript() {
+    if (state._scriptEngine.isRunning) state._scriptEngine.stop();
   }
 }

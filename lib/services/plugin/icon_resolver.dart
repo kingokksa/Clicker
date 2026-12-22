@@ -14,6 +14,7 @@ final Map<String, IconData> pluginIconMap = {
   'focus_view': FluentIcons.focus_view,
   'photo2': FluentIcons.photo2,
   'command_prompt': FluentIcons.command_prompt,
+  'explore_content': FluentIcons.explore_content,
   'settings': FluentIcons.settings,
   'developer_tools': FluentIcons.developer_tools,
   'chat_bot': FluentIcons.chat_bot,

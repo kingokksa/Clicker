@@ -28,6 +28,7 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
   void initState() {
     super.initState();
     _loadHotkeyConfig();
+    _refreshWindows();
   }
 
   void _loadHotkeyConfig() {
@@ -121,13 +122,13 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
         ]),
         const SizedBox(height: 20),
 
-        _sectionTitle('后台点击', isDark),
+        _sectionTitle('后台执行', isDark),
         const SizedBox(height: 8),
 
         _card(isDark, children: [
           _toggleRow(
             icon: FluentIcons.hide3,
-            name: '后台点击模式',
+            name: '后台模式',
             desc: '开启后点击发送到目标窗口，不影响当前操作',
             enabled: config.backgroundExecutionEnabled,
             onChanged: (v) => state.setClickerConfig(config.copyWith(backgroundExecutionEnabled: v)),
@@ -168,6 +169,15 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
                 : const Icon(FluentIcons.refresh, size: 14),
             ),
           ]),
+          if (config.targetHwnd != 0 &&
+              !_loading &&
+              !_windows.any((w) => w.hwnd == config.targetHwnd)) ...[
+            const SizedBox(height: 6),
+            Text('目标窗口已关闭',
+                style: TextStyle(
+                    fontSize: 12,
+                    color: FluentTheme.of(context).resources.systemFillColorCritical)),
+          ],
           const SizedBox(height: 8),
 
           _labelRow('点击坐标（相对目标窗口客户区）', isDark),
@@ -204,7 +214,7 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
                 : Row(mainAxisSize: MainAxisSize.min, children: [
                     const Icon(FluentIcons.map_pin, size: 14),
                     const SizedBox(width: 4),
-                    Text('选取', style: TextStyle(fontSize: 12, color: config.targetHwnd != 0 ? null : (isDark ? const Color(0xFF606080) : const Color(0xFFB0B0C0)))),
+                    Text('选取', style: TextStyle(fontSize: 12, color: config.targetHwnd != 0 ? null : (FluentTheme.of(context).resources.textFillColorDisabled))),
                   ]),
             ),
           ]),
@@ -261,12 +271,12 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
                   backgroundColor: WidgetStateProperty.resolveWith((states) {
                     if (states.contains(WidgetState.disabled)) return null;
                     return state.clickService.isRunning
-                      ? Colors.red
+                      ? FluentTheme.of(context).resources.systemFillColorCritical
                       : accent;
                   }),
                 ),
                 child: Text(
-                  state.clickService.isRunning ? '停止后台点击' : '开始后台点击',
+                  state.clickService.isRunning ? '停止' : '开始',
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
               ),
@@ -281,7 +291,7 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
 
   Widget _sectionTitle(String title, bool isDark) {
     return Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
-      color: isDark ? const Color(0xFFC0C0E8) : const Color(0xFF5A5A80)));
+      color: FluentTheme.of(context).resources.textFillColorPrimary));
   }
 
   Widget _labelRow(String label, bool isDark) {
@@ -293,9 +303,9 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF252540).withValues(alpha: 0.5) : const Color(0xFFF0F0FA).withValues(alpha: 0.5),
+        color: FluentTheme.of(context).resources.cardBackgroundFillColorDefault,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)),
+        border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
@@ -310,7 +320,7 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
     required bool isDark,
     required Color accent,
   }) {
-    final disabledColor = isDark ? const Color(0xFF606080) : const Color(0xFFB0B0C0);
+    final disabledColor = FluentTheme.of(context).resources.textFillColorDisabled;
     return Row(children: [
       Container(
         width: 32, height: 32,

@@ -88,7 +88,7 @@ class MobileHoldTriggerPage extends StatelessWidget {
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('触发动作', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
-              _buildChipGroup<HoldTriggerAction>(
+              _buildChipGroup<HoldTriggerAction>(context,
                 selected: action,
                 options: [
                   if (isMobile) ...[
@@ -108,7 +108,7 @@ class MobileHoldTriggerPage extends StatelessWidget {
               if (action == HoldTriggerAction.mouseClick) ...[
                 const Text('鼠标按钮', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 6),
-                _buildChipGroup<String>(
+                _buildChipGroup<String>(context,
                   selected: mouseButton,
                   options: [
                     ('left', '左键'),
@@ -172,7 +172,7 @@ class MobileHoldTriggerPage extends StatelessWidget {
     );
   }
 
-  Widget _buildChipGroup<T>({
+  Widget _buildChipGroup<T>(BuildContext context, {
     required T selected,
     required List<(T, String)> options,
     required Color accent,
@@ -186,7 +186,7 @@ class MobileHoldTriggerPage extends StatelessWidget {
           label: Text(opt.$2),
           selected: isSelected,
           selectedColor: accent.withValues(alpha: 0.2),
-          side: BorderSide(color: isSelected ? accent : Colors.grey.shade400),
+          side: BorderSide(color: isSelected ? accent : Theme.of(context).colorScheme.outline),
           onSelected: (_) => onSelect(opt.$1),
         );
       }).toList(),
@@ -256,7 +256,7 @@ class _TriggerCard extends StatelessWidget {
 
           IconButton(
             icon: const Icon(Icons.delete_outline, size: 18),
-            color: Colors.red.shade300,
+            color: Theme.of(context).colorScheme.error,
             onPressed: onDelete,
           ),
         ]),

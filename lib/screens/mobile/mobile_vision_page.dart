@@ -9,6 +9,8 @@ import '../../services/screen_overlay_service.dart';
 import '../../services/system_tray_service.dart';
 import '../../services/vision_service.dart';
 import '../../services/vision_template_store.dart';
+import '../../widgets/debounced_double_field.dart';
+import '../../widgets/debounced_number_field.dart';
 
 class MobileVisionPage extends StatefulWidget {
   const MobileVisionPage({super.key});
@@ -148,7 +150,7 @@ class MobileVisionPageState extends State<MobileVisionPage> {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Row(children: [
-          Icon(Icons.accessibility_new, color: Colors.orange.shade700, size: 22),
+          Icon(Icons.accessibility_new, color: Theme.of(context).colorScheme.tertiary, size: 22),
           const SizedBox(width: 10),
           Expanded(child: Text('无障碍服务未开启，视觉连点无法点击',
               style: TextStyle(fontSize: 13, color: isDark ? Colors.white70 : Colors.black87))),
@@ -183,18 +185,18 @@ class MobileVisionPageState extends State<MobileVisionPage> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF00E676).withValues(alpha: 0.15),
+                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text('已点击 $_visionCount 次',
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600,
-                        color: Color(0xFF00E676))),
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600,
+                        color: Theme.of(context).colorScheme.primary)),
               ),
           ]),
           const SizedBox(height: 10),
           if (_templates.isEmpty)
             Text('先截取一个模板', style: TextStyle(fontSize: 13,
-                color: isDark ? Colors.grey : Colors.black54))
+                color: isDark ? Theme.of(context).colorScheme.outline : Colors.black54))
           else ...[
             Wrap(
               spacing: 6,
@@ -211,7 +213,7 @@ class MobileVisionPageState extends State<MobileVisionPage> {
                       border: Border.all(color: selected ? accent : (isDark ? const Color(0xFF404060) : const Color(0xFFD0D0E0))),
                     ),
                     child: Text(t.name, style: TextStyle(fontSize: 12,
-                        color: selected ? accent : (isDark ? Colors.grey : Colors.black54),
+                        color: selected ? accent : (isDark ? Theme.of(context).colorScheme.outline : Colors.black54),
                         fontWeight: selected ? FontWeight.w600 : FontWeight.normal)),
                   ),
                 );
@@ -220,15 +222,18 @@ class MobileVisionPageState extends State<MobileVisionPage> {
             const SizedBox(height: 10),
             Row(children: [
               Text('间隔', style: TextStyle(fontSize: 13, color: isDark ? Colors.white70 : Colors.black87)),
-              const SizedBox(width: 10),
-              Expanded(child: Slider(
-                value: _intervalMs.clamp(100, 5000).toDouble(),
-                min: 100, max: 5000,
-                activeColor: accent,
-                onChanged: (v) => setState(() => _intervalMs = v.round()),
-              )),
-              Text('$_intervalMs ms', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
-                  color: isDark ? Colors.white70 : Colors.black87)),
+              const Spacer(),
+              SizedBox(
+                width: 90,
+                child: DebouncedNumberField(
+                  label: 'ms',
+                  value: _intervalMs,
+                  min: 100,
+                  max: 5000,
+                  isDark: isDark,
+                  onChanged: (v) => setState(() => _intervalMs = v),
+                ),
+              ),
             ]),
             const SizedBox(height: 10),
             Row(children: [
@@ -255,7 +260,7 @@ class MobileVisionPageState extends State<MobileVisionPage> {
             child: FilledButton(
               onPressed: (tpl == null || _testing) ? null : (_visionRunning ? _stopVision : () => _startVision(tpl)),
               style: FilledButton.styleFrom(
-                backgroundColor: _visionRunning ? Colors.red : accent,
+                backgroundColor: _visionRunning ? Theme.of(context).colorScheme.error : accent,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
@@ -283,7 +288,7 @@ class MobileVisionPageState extends State<MobileVisionPage> {
                 color: isDark ? Colors.white : Colors.black87)),
             const Spacer(),
             IconButton(
-              icon: Icon(Icons.close, size: 16, color: isDark ? Colors.grey : Colors.black45),
+              icon: Icon(Icons.close, size: 16, color: isDark ? Theme.of(context).colorScheme.outline : Colors.black45),
               onPressed: () => setState(() => _ocrText = null),
             ),
           ]),
@@ -304,9 +309,9 @@ class MobileVisionPageState extends State<MobileVisionPage> {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 28),
         child: Column(children: [
-          Icon(Icons.image_search, size: 40, color: isDark ? Colors.grey.shade700 : Colors.grey.shade400),
+          Icon(Icons.image_search, size: 40, color: isDark ? Theme.of(context).colorScheme.outline : Theme.of(context).colorScheme.outline),
           const SizedBox(height: 10),
-          Text('还没有模板', style: TextStyle(fontSize: 14, color: isDark ? Colors.grey : Colors.black54)),
+          Text('还没有模板', style: TextStyle(fontSize: 14, color: isDark ? Theme.of(context).colorScheme.outline : Colors.black54)),
         ]),
       ),
     );
@@ -329,7 +334,7 @@ class MobileVisionPageState extends State<MobileVisionPage> {
               ),
               clipBehavior: Clip.antiAlias,
               child: Image.memory(t.toBmp(), fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => Icon(Icons.broken_image, size: 20, color: Colors.grey.shade600)),
+                  errorBuilder: (_, __, ___) => Icon(Icons.broken_image, size: 20, color: Theme.of(context).colorScheme.outline)),
             ),
             const SizedBox(width: 10),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -337,7 +342,7 @@ class MobileVisionPageState extends State<MobileVisionPage> {
                   color: isDark ? Colors.white : Colors.black87)),
               const SizedBox(height: 2),
               Text('${t.width}×${t.height} · 阈值 ${t.threshold.toStringAsFixed(2)}',
-                  style: TextStyle(fontSize: 11, color: isDark ? Colors.grey : Colors.black54)),
+                  style: TextStyle(fontSize: 11, color: isDark ? Theme.of(context).colorScheme.outline : Colors.black54)),
             ])),
             _testing
                 ? const SizedBox(width: 20, height: 20,
@@ -348,26 +353,29 @@ class MobileVisionPageState extends State<MobileVisionPage> {
                     onPressed: () => _testFind(t),
                   ),
             IconButton(
-              icon: Icon(Icons.delete_outline, size: 20, color: Colors.red.withValues(alpha: 0.7)),
+              icon: Icon(Icons.delete_outline, size: 20, color: Theme.of(context).colorScheme.error.withValues(alpha: 0.7)),
               tooltip: '删除',
               onPressed: () => _deleteTemplate(t),
             ),
           ]),
           const SizedBox(height: 6),
           Row(children: [
-            Text('阈值', style: TextStyle(fontSize: 12, color: isDark ? Colors.grey : Colors.black54)),
-            Expanded(child: Slider(
-              value: t.threshold,
-              min: 0.5, max: 1.0,
-              activeColor: accent,
-              onChanged: (v) async {
-                setState(() => t.threshold = v);
-                await VisionTemplateStore.instance.save(t);
-              },
-            )),
-            Text(t.threshold.toStringAsFixed(2),
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
-                    color: isDark ? Colors.white70 : Colors.black87)),
+            Text('阈值', style: TextStyle(fontSize: 12, color: isDark ? Theme.of(context).colorScheme.outline : Colors.black54)),
+            const Spacer(),
+            SizedBox(
+              width: 80,
+              child: DebouncedDoubleField(
+                value: t.threshold,
+                min: 0.5,
+                max: 1.0,
+                decimals: 2,
+                isDark: isDark,
+                onChanged: (v) async {
+                  setState(() => t.threshold = v);
+                  await VisionTemplateStore.instance.save(t);
+                },
+              ),
+            ),
           ]),
         ]),
       ),
@@ -389,6 +397,7 @@ class MobileVisionPageState extends State<MobileVisionPage> {
       _toast('截屏失败，请重试');
       return;
     }
+    if (!mounted) return;
     final name = await _promptName(context);
     if (name == null || name.isEmpty) return;
     final t = VisionTemplate(

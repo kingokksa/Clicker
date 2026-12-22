@@ -236,6 +236,19 @@ class MainActivity : FlutterActivity() {
 
     private fun handlePlatformCall(method: String, args: Any?, result: MethodChannel.Result) {
         when (method) {
+            "openUrl" -> {
+                val url = (args as? Map<*, *>)?.get("url") as? String
+                if (url == null) {
+                    result.success(false)
+                } else {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.success(false)
+                    }
+                }
+            }
             "captureScreenRect" -> {
                 captureScreenRect(args, result)
             }

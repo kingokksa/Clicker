@@ -75,6 +75,11 @@ class ClickService {
   final Random _random = Random();
   int _nativeGeneration = 0;
 
+  bool _bgRun = false;
+  int _bgRunHwnd = 0;
+  int _bgRunClientX = 0;
+  int _bgRunClientY = 0;
+
   int _lastMoveX = -1;
   int _lastMoveY = -1;
 
@@ -135,6 +140,7 @@ class ClickService {
   void Function(ClickerStatus status, int count)? onStatusChanged;
   void Function(String message)? onError;
   void Function(bool following)? onFollowChanged;
+  void Function(ClickerConfig config)? onConfigChanged;
 
   ClickService(this._input);
 
@@ -193,11 +199,99 @@ class ClickService {
     _config = config;
   }
 
+  Future<void> _resolveBackgroundTarget() async {
+    _bgRun = false;
+    _bgRunHwnd = 0;
+    _bgRunClientX = 0;
+    _bgRunClientY = 0;
+
+    if (_config.backgroundExecutionEnabled && _config.targetHwnd != 0) {
+      if (await _windowAlive(_config.targetHwnd)) {
+        _bgRun = true;
+        _bgRunHwnd = _config.targetHwnd;
+        _bgRunClientX = _config.targetClientX;
+        _bgRunClientY = _config.targetClientY;
+        return;
+      }
+      final found = await _findWindowByTitle(_config.targetWindowTitle);
+      if (found != 0) {
+        _bgRun = true;
+        _bgRunHwnd = found;
+        _bgRunClientX = _config.targetClientX;
+        _bgRunClientY = _config.targetClientY;
+        onConfigChanged?.call(_config.copyWith(targetHwnd: found));
+        _log('后台目标窗口已重建: $found');
+        return;
+      }
+      _log('后台目标窗口已关闭，改为前台输入');
+      onConfigChanged?.call(_config.copyWith(
+        backgroundExecutionEnabled: false,
+        targetHwnd: 0,
+      ));
+    }
+
+    if (_config.clickWithoutMovingCursor &&
+        _config.positionMode == PositionMode.fixed &&
+        _config.clickMode != ClickMode.keyboard) {
+      final at = await _windowAtPoint(_config.fixedX, _config.fixedY);
+      if (at == null) {
+        _log('不移动光标：该坐标下没有窗口，本次前台输入');
+        return;
+      }
+      _bgRun = true;
+      _bgRunHwnd = at.$1;
+      _bgRunClientX = at.$2;
+      _bgRunClientY = at.$3;
+      _log('不移动光标：点击发给窗口 ${at.$1} (${at.$2}, ${at.$3})');
+    }
+  }
+
+  Future<bool> _windowAlive(int hwnd) async {
+    if (hwnd == 0) return false;
+    try {
+      return await _platformChannel.invokeMethod<bool>('isWindowAlive', [hwnd]) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<int> _findWindowByTitle(String title) async {
+    if (title.isEmpty) return 0;
+    try {
+      final result = await _platformChannel.invokeMethod('enumerateWindows');
+      if (result is List) {
+        for (final item in result) {
+          if (item is Map && (item['title'] as String?) == title) {
+            return item['hwnd'] as int;
+          }
+        }
+      }
+    } catch (_) {}
+    return 0;
+  }
+
+  Future<(int, int, int)?> _windowAtPoint(int x, int y) async {
+    if (x < 0 || y < 0) return null;
+    try {
+      final result =
+          await _platformChannel.invokeMethod<Map>('windowAtPoint', [x, y]);
+      final hwnd = result?['hwnd'] as int?;
+      if (hwnd == null || hwnd == 0) return null;
+      return (hwnd, (result?['clientX'] as int?) ?? 0,
+          (result?['clientY'] as int?) ?? 0);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> start() async {
     if (_status == ClickerStatus.running) return;
     _userPauseTimer?.cancel();
     _userPauseTimer = null;
-    final isBackgroundMode = _config.backgroundExecutionEnabled && _config.targetHwnd != 0;
+    if (_input is WindowsInput) {
+      await _resolveBackgroundTarget();
+    }
+    final isBackgroundMode = _bgRun;
     if (!_config.autoClickEnabled && !isBackgroundMode) {
       onError?.call('自动连点功能未启用，请在功能管理中开启');
       return;
@@ -239,12 +333,12 @@ class ClickService {
     _status = ClickerStatus.running;
     _startUiUpdateTimer();
 
-    if (_input is WindowsInput && isBackgroundMode) {
+    if (_input is WindowsInput && _bgRun) {
       (_input).setBackgroundMode(
         true,
-        hwnd: _config.targetHwnd,
-        x: _config.targetClientX,
-        y: _config.targetClientY,
+        hwnd: _bgRunHwnd,
+        x: _bgRunClientX,
+        y: _bgRunClientY,
       );
     }
 
@@ -285,12 +379,18 @@ class ClickService {
             _config.randomDelayMaxMs > 0 ||
             _config.randomOffsetEnabled);
     final wantsSequence = !hasFollowTarget && _config.clickType == ClickType.sequence;
+    // 原生只实现了重复/按住/组合键三种按键动作，序列与自动打字必须走 Dart
+    final nativeKeyboardOk = _config.clickMode != ClickMode.keyboard ||
+        _config.keyActionMode == KeyActionMode.repeat ||
+        _config.keyActionMode == KeyActionMode.hold ||
+        _config.keyActionMode == KeyActionMode.combo;
     final useNative = baseUs <= 50000 &&
         Platform.isWindows &&
         !wantsRandom &&
         !wantsSequence &&
         !hasFollowTarget &&
-        !_usesMouseAlias;
+        !_usesMouseAlias &&
+        nativeKeyboardOk;
 
     if (useNative) {
       _log('using native fast clicker (base=${baseUs}us)');
@@ -352,10 +452,10 @@ class ClickService {
     if (intervalUs < 1000) intervalUs = 1000;
 
     try {
-      final bgMode = _config.backgroundExecutionEnabled;
-      final hwnd = _config.targetHwnd;
-      final cx = _config.targetClientX;
-      final cy = _config.targetClientY;
+      final bgMode = _bgRun;
+      final hwnd = _bgRunHwnd;
+      final cx = _bgRunClientX;
+      final cy = _bgRunClientY;
 
       final isKeyboard = _config.clickMode == ClickMode.keyboard;
       int keyVk = 0;
@@ -629,7 +729,7 @@ class ClickService {
 
     final humanLike = following ? (fs?.humanLikeEnabled ?? false) : _config.humanLikeEnabled;
     final bezier = following ? (fs?.humanLikeBezierCurve ?? false) : _config.humanLikeBezierCurve;
-    if (hasFixedTarget && humanLike && bezier && targetX >= 0 && targetY >= 0) {
+    if (!_bgRun && hasFixedTarget && humanLike && bezier && targetX >= 0 && targetY >= 0) {
       if (_lastMoveX != targetX || _lastMoveY != targetY) {
         await _moveMouseBezier(targetX, targetY);
         _lastMoveX = targetX;
@@ -674,7 +774,7 @@ class ClickService {
     final bool hasFixedTarget = _config.positionMode == PositionMode.fixed ||
         _config.positionMode == PositionMode.pick;
 
-    if (hasFixedTarget && _config.humanLikeEnabled && _config.humanLikeBezierCurve &&
+    if (!_bgRun && hasFixedTarget && _config.humanLikeEnabled && _config.humanLikeBezierCurve &&
         targetX >= 0 && targetY >= 0) {
       if (_lastMoveX != targetX || _lastMoveY != targetY) {
         await _moveMouseBezier(targetX, targetY);
@@ -838,6 +938,7 @@ class ClickService {
     }
 
     _status = ClickerStatus.idle;
+    _bgRun = false;
 
     if (_input is WindowsInput) {
       (_input).setBackgroundMode(false);

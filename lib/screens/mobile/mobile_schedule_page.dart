@@ -89,7 +89,7 @@ class _ScheduleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final subColor = isDark ? Colors.white54 : Colors.black54;
-    final macros = state.macros;
+    final automations = state.automations;
 
     void update(ClickerSchedule ns, {bool rearm = false}) {
       state.updateScheduleAt(index, ns, rearm: rearm);
@@ -97,10 +97,14 @@ class _ScheduleCard extends StatelessWidget {
 
     void setAction(ScheduleAction a) {
       var ns = task.copyWith(action: a);
-      if (a == ScheduleAction.playMacro && ns.macroId == null && macros.isNotEmpty) {
-        ns = ns.copyWith(macroId: macros.first.id);
+      if (a == ScheduleAction.playMacro && ns.macroId == null && automations.isNotEmpty) {
+        ns = ns.copyWith(macroId: automations.first.id);
+      }
+      if (a == ScheduleAction.runScript && ns.scriptId == null && automations.isNotEmpty) {
+        ns = ns.copyWith(scriptId: automations.first.id);
       }
       if (a != ScheduleAction.playMacro) ns = ns.copyWith(clearMacroId: true);
+      if (a != ScheduleAction.runScript) ns = ns.copyWith(clearScriptId: true);
       update(ns, rearm: true);
     }
 
@@ -130,10 +134,10 @@ class _ScheduleCard extends StatelessWidget {
 
           Row(children: [
             const SizedBox(width: 60, child: Text('动作', style: TextStyle(fontSize: 13))),
-            Expanded(child: _dropdown<ScheduleAction>(
+            Expanded(child: _dropdown<ScheduleAction>(context, 
               value: task.action,
               isDark: isDark,
-              items: ScheduleAction.values
+              items: ScheduleAction.selectable
                   .map((a) => DropdownMenuItem<ScheduleAction>(
                       value: a, child: Text(a.label, style: const TextStyle(fontSize: 13))))
                   .toList(),
@@ -143,40 +147,48 @@ class _ScheduleCard extends StatelessWidget {
             )),
           ]),
 
-          if (task.action == ScheduleAction.playMacro) ...[
+          if (task.action == ScheduleAction.runScript ||
+              task.action == ScheduleAction.playMacro) ...[
             const SizedBox(height: 8),
-            Row(children: [
-              const SizedBox(width: 60, child: Text('宏', style: TextStyle(fontSize: 13))),
-              Expanded(
-                child: macros.isEmpty
-                    ? Text('暂无宏',
-                        style: TextStyle(fontSize: 12, color: subColor))
-                    : _dropdown<String>(
-                        value: macros
-                            .firstWhere((m) => m.id == task.macroId,
-                                orElse: () => macros.first)
-                            .id,
-                        isDark: isDark,
-                        items: macros
-                            .map((m) => DropdownMenuItem<String>(
-                                value: m.id, child: Text(m.name, style: const TextStyle(fontSize: 13))))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) update(task.copyWith(macroId: v));
-                        },
-                      ),
-              ),
-            ]),
+            Builder(builder: (context) {
+              final legacy = task.action == ScheduleAction.runScript;
+              final selected = legacy ? task.scriptId : task.macroId;
+              return Row(children: [
+                const SizedBox(width: 60, child: Text('自动化', style: TextStyle(fontSize: 13))),
+                Expanded(
+                  child: automations.isEmpty
+                      ? Text('暂无自动化',
+                          style: TextStyle(fontSize: 12, color: subColor))
+                      : _dropdown<String>(context, 
+                          value: automations
+                              .firstWhere((m) => m.id == selected,
+                                  orElse: () => automations.first)
+                              .id,
+                          isDark: isDark,
+                          items: automations
+                              .map((m) => DropdownMenuItem<String>(
+                                  value: m.id, child: Text(m.name, style: const TextStyle(fontSize: 13))))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v == null) return;
+                            update(legacy
+                                ? task.copyWith(scriptId: v)
+                                : task.copyWith(macroId: v));
+                          },
+                        ),
+                ),
+              ]);
+            }),
           ],
 
           const SizedBox(height: 8),
 
           Row(children: [
             const SizedBox(width: 60, child: Text('时间', style: TextStyle(fontSize: 13))),
-            _chip('时间点', task.timing == ScheduleTiming.clock, accent, isDark,
+            _chip(context, '时间点', task.timing == ScheduleTiming.clock, accent, isDark,
                 () => update(task.copyWith(timing: ScheduleTiming.clock), rearm: true)),
             const SizedBox(width: 6),
-            _chip('倒计时', task.timing == ScheduleTiming.countdown, accent, isDark,
+            _chip(context, '倒计时', task.timing == ScheduleTiming.countdown, accent, isDark,
                 () => update(task.copyWith(timing: ScheduleTiming.countdown), rearm: true)),
           ]),
 
@@ -185,15 +197,15 @@ class _ScheduleCard extends StatelessWidget {
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const SizedBox(width: 60, child: Text('重复', style: TextStyle(fontSize: 13))),
               Expanded(child: Wrap(spacing: 6, runSpacing: 6, children: [
-                _chip('仅一次', task.repeat == ScheduleRepeat.once, accent, isDark,
+                _chip(context, '仅一次', task.repeat == ScheduleRepeat.once, accent, isDark,
                     () => update(task.copyWith(repeat: ScheduleRepeat.once), rearm: true)),
-                _chip('每天', task.repeat == ScheduleRepeat.daily, accent, isDark,
+                _chip(context, '每天', task.repeat == ScheduleRepeat.daily, accent, isDark,
                     () => update(task.copyWith(repeat: ScheduleRepeat.daily), rearm: true)),
-                _chip('每周', task.repeat == ScheduleRepeat.weekly, accent, isDark,
+                _chip(context, '每周', task.repeat == ScheduleRepeat.weekly, accent, isDark,
                     () => update(task.copyWith(repeat: ScheduleRepeat.weekly), rearm: true)),
-                _chip('工作日', task.repeat == ScheduleRepeat.weekdays, accent, isDark,
+                _chip(context, '工作日', task.repeat == ScheduleRepeat.weekdays, accent, isDark,
                     () => update(task.copyWith(repeat: ScheduleRepeat.weekdays), rearm: true)),
-                _chip('间隔', task.repeat == ScheduleRepeat.interval, accent, isDark,
+                _chip(context, '间隔', task.repeat == ScheduleRepeat.interval, accent, isDark,
                     () => update(task.copyWith(repeat: ScheduleRepeat.interval), rearm: true)),
               ])),
             ]),
@@ -203,7 +215,7 @@ class _ScheduleCard extends StatelessWidget {
                 const SizedBox(width: 60, child: Text('星期', style: TextStyle(fontSize: 13))),
                 Expanded(child: Wrap(spacing: 6, runSpacing: 6, children: [
                   for (var d = 1; d <= 7; d++)
-                    _chip(_weekdayLabel(d), task.weekday == d, accent, isDark,
+                    _chip(context, _weekdayLabel(d), task.weekday == d, accent, isDark,
                         () => update(task.copyWith(weekday: d), rearm: true)),
                 ])),
               ]),
@@ -215,7 +227,7 @@ class _ScheduleCard extends StatelessWidget {
           if (task.timing == ScheduleTiming.clock && task.repeat == ScheduleRepeat.interval)
             Row(children: [
               const SizedBox(width: 60, child: Text('间隔', style: TextStyle(fontSize: 13))),
-              _numBox(task.intervalMinutes, isDark, (v) {
+              _numBox(context, task.intervalMinutes, isDark, (v) {
                 if (v > 0) update(task.copyWith(intervalMinutes: v), rearm: true);
               }, width: 64),
               const SizedBox(width: 6),
@@ -224,18 +236,18 @@ class _ScheduleCard extends StatelessWidget {
           else if (task.timing == ScheduleTiming.clock)
             Row(children: [
               const SizedBox(width: 60, child: Text('时刻', style: TextStyle(fontSize: 13))),
-              _numBox(task.hour, isDark, (v) => update(task.copyWith(hour: v % 24), rearm: true)),
+              _numBox(context, task.hour, isDark, (v) => update(task.copyWith(hour: v % 24), rearm: true)),
               const SizedBox(width: 6),
               const Text('时', style: TextStyle(fontSize: 13)),
               const SizedBox(width: 10),
-              _numBox(task.minute, isDark, (v) => update(task.copyWith(minute: v % 60), rearm: true)),
+              _numBox(context, task.minute, isDark, (v) => update(task.copyWith(minute: v % 60), rearm: true)),
               const SizedBox(width: 6),
               const Text('分', style: TextStyle(fontSize: 13)),
             ])
           else
             Row(children: [
               const SizedBox(width: 60, child: Text('延迟', style: TextStyle(fontSize: 13))),
-              _numBox(task.afterMinutes, isDark, (v) {
+              _numBox(context, task.afterMinutes, isDark, (v) {
                 if (v > 0) update(task.copyWith(afterMinutes: v), rearm: true);
               }, width: 64),
               const SizedBox(width: 6),
@@ -271,7 +283,7 @@ class _ScheduleCard extends StatelessWidget {
     );
   }
 
-  Widget _dropdown<T>({
+  Widget _dropdown<T>(BuildContext context, {
     required T value,
     required bool isDark,
     required List<DropdownMenuItem<T>> items,
@@ -280,7 +292,7 @@ class _ScheduleCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF303050) : const Color(0xFFF0F0F8),
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: isDark ? const Color(0xFF404060) : const Color(0xFFD8D8E0)),
       ),
@@ -301,10 +313,10 @@ class _ScheduleCard extends StatelessWidget {
   String _weekdayLabel(int weekday) =>
       const ['一', '二', '三', '四', '五', '六', '日'][weekday - 1];
 
-  Widget _chip(String label, bool selected, Color accent, bool isDark, VoidCallback onTap) {
-    final unselectedBg = isDark ? const Color(0xFF303050) : const Color(0xFFE8E8F0);
-    final unselectedBorder = isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8);
-    final unselectedText = isDark ? const Color(0xFFC0C0D8) : const Color(0xFF5A5A70);
+  Widget _chip(BuildContext context, String label, bool selected, Color accent, bool isDark, VoidCallback onTap) {
+    final unselectedBg = Theme.of(context).colorScheme.surfaceContainerHighest;
+    final unselectedBorder = Theme.of(context).dividerColor;
+    final unselectedText = Theme.of(context).colorScheme.onSurfaceVariant;
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -326,7 +338,7 @@ class _ScheduleCard extends StatelessWidget {
     );
   }
 
-  Widget _numBox(int value, bool isDark, ValueChanged<int> onChanged,
+  Widget _numBox(BuildContext context, int value, bool isDark, ValueChanged<int> onChanged,
       {double width = 52}) {
     return SizedBox(
       width: width,
@@ -340,7 +352,7 @@ class _ScheduleCard extends StatelessWidget {
           isDense: true,
           contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
           filled: true,
-          fillColor: isDark ? const Color(0xFF303050) : const Color(0xFFF0F0F8),
+          fillColor: Theme.of(context).colorScheme.surfaceContainerLow,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(6),
             borderSide: BorderSide.none,

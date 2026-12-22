@@ -1,3 +1,5 @@
+import 'package:clicker/services/action_executor.dart';
+import 'package:clicker/services/platform/platform_input.dart';
 import 'package:clicker/services/script_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -146,13 +148,39 @@ void main() {
     });
 
     test('执行时正文重复执行', () async {
-      final engine = ScriptEngine();
-      final clicks = <String>[];
-      engine.doClick = (x, y, button) async => clicks.add('$x,$y');
+      final input = _FakeInput();
+      final engine = ScriptEngine(ActionExecutor(input));
       final commands = ScriptEngine.parseScript('repeat 3\nclick 5 6\nend');
       await engine.run(
           ScriptModel(id: 'a', name: 'a', commands: commands));
-      expect(clicks, ['5,6', '5,6', '5,6']);
+      expect(input.clicks, ['5,6', '5,6', '5,6']);
     });
   });
+}
+
+class _FakeInput implements PlatformInput {
+  final List<String> clicks = [];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Stream<String> get globalKeyEvents => const Stream<String>.empty();
+
+  @override
+  Future<void> mouseClick({
+    required int x,
+    required int y,
+    String button = 'left',
+    bool doubleClick = false,
+    int holdMs = 0,
+  }) async {
+    clicks.add('$x,$y');
+  }
+
+  @override
+  Future<void> keyRelease(String key) async {}
 }

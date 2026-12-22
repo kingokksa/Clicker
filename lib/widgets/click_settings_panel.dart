@@ -191,11 +191,10 @@ class ClickSettingsPanel extends StatelessWidget {
 
   Widget _chip(String label, bool selected, VoidCallback onTap) {
     return Builder(builder: (context) {
-      final isDark = FluentTheme.of(context).brightness == Brightness.dark;
       final accent = FluentTheme.of(context).accentColor;
-      final unselectedBg = isDark ? const Color(0xFF303050) : const Color(0xFFE8E8F0);
-      final unselectedBorder = isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8);
-      final unselectedText = isDark ? const Color(0xFFC0C0D8) : const Color(0xFF5A5A70);
+      final unselectedBg = FluentTheme.of(context).resources.controlFillColorDefault;
+      final unselectedBorder = FluentTheme.of(context).resources.controlStrokeColorDefault;
+      final unselectedText = FluentTheme.of(context).resources.textFillColorSecondary;
       return MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(

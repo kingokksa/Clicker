@@ -13,8 +13,7 @@ class SchedulePage extends StatelessWidget {
     final state = context.watch<AppState>();
     final config = state.clickerConfig;
     final tasks = config.schedules;
-    final isDark = FluentTheme.of(context).brightness == Brightness.dark;
-    final subColor = isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A);
+    final subColor = FluentTheme.of(context).resources.textFillColorSecondary;
 
     return ScaffoldPage.scrollable(
       padding: const EdgeInsets.all(20),
@@ -28,12 +27,12 @@ class SchedulePage extends StatelessWidget {
         Row(children: [
           Expanded(child: Text('共 ${tasks.length} 个任务', style: TextStyle(fontSize: 13, color: subColor))),
           Button(
+            onPressed: state.addSchedule,
             child: const Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(FluentIcons.add, size: 14),
               SizedBox(width: 6),
               Text('添加任务'),
             ]),
-            onPressed: state.addSchedule,
           ),
         ]),
         const SizedBox(height: 12),
@@ -74,8 +73,8 @@ class _ScheduleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = FluentTheme.of(context).brightness == Brightness.dark;
-    final subColor = isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A);
-    final macros = state.macros;
+    final subColor = FluentTheme.of(context).resources.textFillColorSecondary;
+    final automations = state.automations;
 
     void update(ClickerSchedule ns, {bool rearm = false}) {
       state.updateScheduleAt(index, ns, rearm: rearm);
@@ -83,10 +82,14 @@ class _ScheduleCard extends StatelessWidget {
 
     void setAction(ScheduleAction a) {
       var ns = task.copyWith(action: a);
-      if (a == ScheduleAction.playMacro && ns.macroId == null && macros.isNotEmpty) {
-        ns = ns.copyWith(macroId: macros.first.id);
+      if (a == ScheduleAction.playMacro && ns.macroId == null && automations.isNotEmpty) {
+        ns = ns.copyWith(macroId: automations.first.id);
+      }
+      if (a == ScheduleAction.runScript && ns.scriptId == null && automations.isNotEmpty) {
+        ns = ns.copyWith(scriptId: automations.first.id);
       }
       if (a != ScheduleAction.playMacro) ns = ns.copyWith(clearMacroId: true);
+      if (a != ScheduleAction.runScript) ns = ns.copyWith(clearScriptId: true);
       update(ns, rearm: true);
     }
 
@@ -117,7 +120,7 @@ class _ScheduleCard extends StatelessWidget {
           Expanded(child: ComboBox<ScheduleAction>(
             value: task.action,
             isExpanded: true,
-            items: ScheduleAction.values
+            items: ScheduleAction.selectable
                 .map((a) => ComboBoxItem<ScheduleAction>(value: a, child: Text(a.label, style: const TextStyle(fontSize: 13))))
                 .toList(),
             onChanged: (v) { if (v != null) setAction(v); },
@@ -130,17 +133,24 @@ class _ScheduleCard extends StatelessWidget {
         ]),
         const SizedBox(height: 6),
 
-        if (task.action == ScheduleAction.playMacro) ...[
+        if (task.action == ScheduleAction.playMacro || task.action == ScheduleAction.runScript) ...[
           Row(children: [
-            const SizedBox(width: 60, child: Text('宏', style: TextStyle(fontSize: 13))),
-            Expanded(child: macros.isEmpty
-              ? _hint('暂无宏 — 请先在宏页面录制', isDark: isDark)
-              : ComboBox<String>(
-                  value: macros.any((m) => m.id == task.macroId) ? task.macroId : macros.first.id,
-                  isExpanded: true,
-                  items: macros.map((m) => ComboBoxItem<String>(value: m.id, child: Text(m.name, style: const TextStyle(fontSize: 13)))).toList(),
-                  onChanged: (v) { if (v != null) update(task.copyWith(macroId: v)); },
-                )),
+            const SizedBox(width: 60, child: Text('自动化', style: TextStyle(fontSize: 13))),
+            Expanded(child: automations.isEmpty
+              ? _hint(context, '暂无自动化', isDark: isDark)
+              : Builder(builder: (context) {
+                  final legacy = task.action == ScheduleAction.runScript;
+                  final selected = legacy ? task.scriptId : task.macroId;
+                  return ComboBox<String>(
+                    value: automations.any((m) => m.id == selected) ? selected : automations.first.id,
+                    isExpanded: true,
+                    items: automations.map((m) => ComboBoxItem<String>(value: m.id, child: Text(m.name, style: const TextStyle(fontSize: 13)))).toList(),
+                    onChanged: (v) {
+                      if (v == null) return;
+                      update(legacy ? task.copyWith(scriptId: v) : task.copyWith(macroId: v));
+                    },
+                  );
+                })),
           ]),
           const SizedBox(height: 6),
         ],
@@ -232,25 +242,24 @@ class _ScheduleCard extends StatelessWidget {
   }
 
   String _weekdayLabel(int weekday) =>
-      const ['一', '二', '三', '四', '五', '六', '日'][weekday - 1];
+      ['一', '二', '三', '四', '五', '六', '日'][weekday - 1];
 
-  Widget _hint(String text, {required bool isDark}) => Container(
+  Widget _hint(BuildContext context, String text, {required bool isDark}) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
     decoration: BoxDecoration(
-      color: isDark ? const Color(0xFF303050) : const Color(0xFFF0F0F8),
+      color: FluentTheme.of(context).resources.solidBackgroundFillColorSecondary,
       borderRadius: BorderRadius.circular(4),
     ),
-    child: Text(text, style: TextStyle(fontSize: 12, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+    child: Text(text, style: TextStyle(fontSize: 12, color: FluentTheme.of(context).resources.textFillColorSecondary)),
   );
 
   String _formatFireAt(int epochMs) => ScheduleController.formatFireAt(epochMs);
 
   Widget _chip(BuildContext context, String label, bool selected, VoidCallback onTap) {
-    final isDark = FluentTheme.of(context).brightness == Brightness.dark;
     final accent = FluentTheme.of(context).accentColor;
-    final unselectedBg = isDark ? const Color(0xFF303050) : const Color(0xFFE8E8F0);
-    final unselectedBorder = isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8);
-    final unselectedText = isDark ? const Color(0xFFC0C0D8) : const Color(0xFF5A5A70);
+    final unselectedBg = FluentTheme.of(context).resources.controlFillColorDefault;
+    final unselectedBorder = FluentTheme.of(context).resources.controlStrokeColorDefault;
+    final unselectedText = FluentTheme.of(context).resources.textFillColorSecondary;
     return GestureDetector(
       onTap: onTap,
       child: Container(

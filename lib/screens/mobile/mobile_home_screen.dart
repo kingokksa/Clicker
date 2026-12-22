@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../services/mobile_app_state.dart';
 import 'mobile_clicker_page.dart';
-import 'mobile_macro_page.dart';
+import 'mobile_automation_page.dart';
 import 'mobile_hold_trigger_page.dart';
 import 'mobile_schedule_page.dart';
 import 'mobile_humanize_page.dart';
@@ -22,13 +22,13 @@ class _MobileHomeScreenState extends State<MobileHomeScreen> {
   final _visionKey = GlobalKey<MobileVisionPageState>();
 
   late final List<Widget> _pages = <Widget>[
-    MobileClickerPage(),
-    MobileMacroPage(),
-    MobileHoldTriggerPage(),
+    const MobileClickerPage(),
+    const MobileAutomationPage(),
+    const MobileHoldTriggerPage(),
     const MobileSchedulePage(),
     const MobileHumanizePage(),
     MobileVisionPage(key: _visionKey),
-    MobileSettingsPage(),
+    const MobileSettingsPage(),
   ];
 
   static const int _visionTabIndex = 5;
@@ -62,7 +62,7 @@ class _MobileHomeScreenState extends State<MobileHomeScreen> {
           NavigationDestination(
             icon: Icon(Icons.playlist_play_outlined, color: isDark ? Colors.grey : Colors.grey),
             selectedIcon: Icon(Icons.playlist_play, color: accent),
-            label: '宏',
+            label: '自动化',
           ),
           NavigationDestination(
             icon: Icon(Icons.back_hand_outlined, color: isDark ? Colors.grey : Colors.grey),

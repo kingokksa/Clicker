@@ -161,10 +161,6 @@ class YoloDetectPlugin extends VisionPlugin {
     return _findModelPathLocal();
   }
 
-  Future<bool> _ensureOnnxRuntimeDll() async {
-    return _checkOnnxRuntimeDll();
-  }
-
   Future<bool> downloadOnnxRuntime() => _downloadOnnxRuntime();
 
   Future<bool> downloadModel() => _downloadModel();

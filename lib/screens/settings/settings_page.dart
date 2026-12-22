@@ -11,6 +11,7 @@ import '../../services/app_logger.dart';
 import '../../services/update_service.dart';
 import '../../models/hotkey_config.dart';
 import '../../models/clicker_config.dart' show SoundConfig;
+import '../../widgets/debounced_double_box.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -21,12 +22,37 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   String _appVersion = '';
-  double? _uiScalePreview;
+  bool _elevated = false;
 
   @override
   void initState() {
     super.initState();
     _loadVersion();
+    _loadElevation();
+  }
+
+  static const _platformChannel = MethodChannel('com.clicker.pro/platform');
+
+  Future<void> _loadElevation() async {
+    if (!Platform.isWindows) return;
+    try {
+      final elevated = await _platformChannel.invokeMethod<bool>('isElevated');
+      if (mounted) setState(() => _elevated = elevated ?? false);
+    } catch (_) {}
+  }
+
+  Future<void> _relaunchAsAdmin() async {
+    try {
+      await _platformChannel.invokeMethod('relaunchAsAdmin');
+    } catch (_) {
+      if (mounted) {
+        displayInfoBar(context, builder: (context, close) => InfoBar(
+          title: const Text('提权失败'),
+          severity: InfoBarSeverity.error,
+          onClose: close,
+        ));
+      }
+    }
   }
 
   Future<void> _loadVersion() async {
@@ -51,14 +77,15 @@ class _SettingsPageState extends State<SettingsPage> {
         const Divider(style: DividerThemeData(horizontalMargin: EdgeInsets.zero)),
         _buildHotkeyRow(context, state, theme, label: '紧急停止', value: hotkeys.emergencyStop, field: 'emergencyStop', icon: FluentIcons.warning),
         const Divider(style: DividerThemeData(horizontalMargin: EdgeInsets.zero)),
-        _buildHotkeyRow(context, state, theme, label: '播放宏', value: hotkeys.playMacro, field: 'playMacro', icon: FluentIcons.play),
+        _buildHotkeyRow(context, state, theme, label: '运行自动化', value: hotkeys.playMacro, field: 'playMacro', icon: FluentIcons.play),
+        const Divider(style: DividerThemeData(horizontalMargin: EdgeInsets.zero)),
       ])),
       const SizedBox(height: 12),
       _sectionCard(title: '声音反馈', icon: FluentIcons.volume2, child: _buildSoundFeedbackSection(context, state)),
     ];
 
     final rightSections = <Widget>[
-      _sectionCard(title: '窗口', icon: FluentIcons.stack, child: _buildWindowOptions(state)),
+      _sectionCard(title: '窗口', icon: FluentIcons.stack, child: _buildWindowOptions(context, state)),
       const SizedBox(height: 12),
       _sectionCard(title: '开机自启', icon: FluentIcons.brightness, child: _buildAutoStartSection(state)),
       const SizedBox(height: 12),
@@ -87,8 +114,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _sectionCard({required String title, required IconData icon, required Widget child, String? subtitle}) {
     return Builder(builder: (context) {
-      final isDark = FluentTheme.of(context).brightness == Brightness.dark;
-      final subtitleColor = isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A);
+      final subtitleColor = FluentTheme.of(context).resources.textFillColorSecondary;
       return Card(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -160,28 +186,22 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
 
-  Widget _buildWindowOptions(AppState state) {
-    final uiScale = _uiScalePreview ?? state.uiScale;
+  Widget _buildWindowOptions(BuildContext context, AppState state) {
+    final uiScale = state.uiScale;
     return Column(children: [
       Row(children: [
         const Text('界面缩放', style: TextStyle(fontSize: 13)),
         const SizedBox(width: 12),
-        Expanded(child: Slider(
+        const Spacer(),
+        DebouncedDoubleBox(
+          value: uiScale,
           min: 0.9,
           max: 1.5,
-          divisions: 12,
-          value: uiScale,
-          onChanged: (v) => setState(() => _uiScalePreview = v),
-          onChangeEnd: (v) {
-            state.setUiScale(v);
-            setState(() => _uiScalePreview = null);
-          },
-        )),
-        SizedBox(width: 44, child: Text(
-          '${(uiScale * 100).round()}%',
-          textAlign: TextAlign.right,
-          style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
-        )),
+          decimals: 2,
+          width: 70,
+          suffix: 'x',
+          onChanged: (v) => state.setUiScale(v),
+        ),
       ]),
       const Divider(style: DividerThemeData(horizontalMargin: EdgeInsets.zero)),
       Row(children: [
@@ -201,6 +221,16 @@ class _SettingsPageState extends State<SettingsPage> {
         const Expanded(child: Text('界面动效', style: TextStyle(fontSize: 13))),
         ToggleSwitch(checked: state.uiAnimations, onChanged: (v) => state.setUiAnimations(v)),
       ]),
+      if (Platform.isWindows) ...[
+        const Divider(style: DividerThemeData(horizontalMargin: EdgeInsets.zero)),
+        Row(children: [
+          const Expanded(child: Text('以管理员身份运行', style: TextStyle(fontSize: 13))),
+          if (_elevated)
+            Text('已启用', style: TextStyle(fontSize: 12, color: FluentTheme.of(context).resources.systemFillColorSuccess))
+          else
+            Button(onPressed: _relaunchAsAdmin, child: const Text('以管理员身份重启')),
+        ]),
+      ],
     ]);
   }
 
@@ -251,7 +281,7 @@ class _SettingsPageState extends State<SettingsPage> {
             const SizedBox(width: 8),
             Expanded(child: Text(name, style: const TextStyle(fontSize: 13))),
             HyperlinkButton(onPressed: () => state.loadProfile(name), child: const Text('加载')),
-            HyperlinkButton(onPressed: () => state.deleteProfile(name), child: Text('删除', style: TextStyle(color: Colors.red))),
+            HyperlinkButton(onPressed: () => state.deleteProfile(name), child: Text('删除', style: TextStyle(color: FluentTheme.of(context).resources.systemFillColorCritical))),
           ]),
         )),
       ],
@@ -285,10 +315,10 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _exportConfig(BuildContext context, AppState state) async {
     final success = await state.exportConfig();
     if (context.mounted) {
-      showDialog(context: context, builder: (_) => ContentDialog(
+      showDialog(context: context, builder: (dialogContext) => ContentDialog(
         title: Text(success ? '导出成功' : '导出失败'),
         content: Text(success ? '配置已导出到文件' : '导出失败，请重试'),
-        actions: [FilledButton(onPressed: () => Navigator.pop(_), child: const Text('确定'))],
+        actions: [FilledButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('确定'))],
       ));
     }
   }
@@ -296,10 +326,10 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _importConfig(BuildContext context, AppState state) async {
     final result = await state.importConfig();
     if (context.mounted) {
-      showDialog(context: context, builder: (_) => ContentDialog(
+      showDialog(context: context, builder: (dialogContext) => ContentDialog(
         title: Text(result.success ? '导入成功' : '导入失败'),
         content: Text(result.success ? '配置已导入，部分设置重启后生效' : '导入失败：${result.error}'),
-        actions: [FilledButton(onPressed: () => Navigator.pop(_), child: const Text('确定'))],
+        actions: [FilledButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('确定'))],
       ));
     }
   }
@@ -308,8 +338,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _buildDiagnosticsSection(BuildContext context) {
     final logger = AppLogger.instance;
     final dir = logger.directory;
-    final isDark = FluentTheme.of(context).brightness == Brightness.dark;
-    final subtitleColor = isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A);
+    final subtitleColor = FluentTheme.of(context).resources.textFillColorSecondary;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(dir ?? '日志目录不可用', style: TextStyle(fontSize: 12, color: subtitleColor)),
       const SizedBox(height: 12),
@@ -345,7 +374,6 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _showLogPreview(BuildContext context) async {
     final lines = await AppLogger.instance.readTail(maxLines: 300);
     if (!context.mounted) return;
-    final isDark = FluentTheme.of(context).brightness == Brightness.dark;
     showDialog<void>(
       context: context,
       builder: (dialogContext) => ContentDialog(
@@ -359,7 +387,7 @@ class _SettingsPageState extends State<SettingsPage> {
               : Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF15152A) : const Color(0xFFF5F5FA),
+                    color: FluentTheme.of(context).resources.solidBackgroundFillColorSecondary,
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: SingleChildScrollView(
@@ -395,8 +423,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildAboutSection() {
     final update = UpdateService.instance;
-    final isDark = FluentTheme.of(context).brightness == Brightness.dark;
-    final subtitleColor = isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A);
+    final subtitleColor = FluentTheme.of(context).resources.textFillColorSecondary;
 
     return ListenableBuilder(
       listenable: update,
@@ -433,7 +460,7 @@ class _SettingsPageState extends State<SettingsPage> {
               Text('正在检查更新...', style: TextStyle(fontSize: 13)),
             ]),
           ] else if (update.updateError.isNotEmpty) ...[
-            Text(update.updateError, style: TextStyle(fontSize: 12, color: Colors.red)),
+            Text(update.updateError, style: TextStyle(fontSize: 12, color: FluentTheme.of(context).resources.systemFillColorCritical)),
             const SizedBox(height: 8),
             Button(onPressed: () => update.checkForUpdates(), child: const Text('重试')),
           ] else if (update.updateAvailable) ...[
@@ -447,7 +474,7 @@ class _SettingsPageState extends State<SettingsPage> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF1A1A30) : const Color(0xFFF5F5FA),
+                  color: FluentTheme.of(context).resources.solidBackgroundFillColorSecondary,
                   borderRadius: BorderRadius.circular(6),
                 ),
                 constraints: const BoxConstraints(maxHeight: 120),
@@ -471,10 +498,10 @@ class _SettingsPageState extends State<SettingsPage> {
               ])),
             ],
           ] else if (update.latestVersion.isNotEmpty) ...[
-            const Row(children: [
-              Icon(FluentIcons.completed, size: 16, color: Color(0xFF00E676)),
-              SizedBox(width: 8),
-              Text('已是最新版本', style: TextStyle(fontSize: 13)),
+            Row(children: [
+              Icon(FluentIcons.completed, size: 16, color: FluentTheme.of(context).resources.systemFillColorSuccess),
+              const SizedBox(width: 8),
+              const Text('已是最新版本', style: TextStyle(fontSize: 13)),
             ]),
           ] else ...[
             Button(onPressed: () => update.checkForUpdates(), child: const Row(mainAxisSize: MainAxisSize.min, children: [
@@ -525,7 +552,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _buildSoundModuleTile(
           context: context,
           state: state,
-          label: '宏音效',
+          label: '自动化音效',
           icon: FluentIcons.play,
           config: config.soundFeedbackMacro,
           onChanged: (sc) => state.setClickerConfig(config.copyWith(soundFeedbackMacro: sc)),
@@ -544,8 +571,6 @@ class _SettingsPageState extends State<SettingsPage> {
   }) {
     final theme = FluentTheme.of(context);
     final accent = theme.accentColor;
-    final isDark = theme.brightness == Brightness.dark;
-    final bgColor = isDark ? const Color(0xFF1A1A2E) : const Color(0xFFF5F5FA);
     return Expander(
       initiallyExpanded: false,
       header: Row(children: [
@@ -597,8 +622,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }) {
     final theme = FluentTheme.of(context);
     final accent = theme.accentColor;
-    final isDark = theme.brightness == Brightness.dark;
-    final subtitleColor = isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A);
+    final subtitleColor = FluentTheme.of(context).resources.textFillColorSecondary;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Checkbox(checked: enabled, onChanged: (v) => onEnabledChanged(v ?? false)),
@@ -617,7 +641,7 @@ class _SettingsPageState extends State<SettingsPage> {
           if (path.isNotEmpty) ...[
             HyperlinkButton(
               onPressed: () => onPathChanged(''),
-              child: Text('重置', style: TextStyle(fontSize: 11, color: Colors.red)),
+              child: Text('重置', style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.systemFillColorCritical)),
             ),
           ],
         ],
@@ -734,11 +758,10 @@ class _HotkeyPickerDialogState extends State<_HotkeyPickerDialog> {
 
   Widget _buildChip(String label, bool selected, VoidCallback onTap) {
     return Builder(builder: (context) {
-      final isDark = FluentTheme.of(context).brightness == Brightness.dark;
       final accent = FluentTheme.of(context).accentColor;
-      final unselectedBg = isDark ? const Color(0xFF303050) : const Color(0xFFE8E8F0);
-      final unselectedBorder = isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8);
-      final unselectedText = isDark ? const Color(0xFFC0C0D8) : const Color(0xFF5A5A70);
+      final unselectedBg = FluentTheme.of(context).resources.controlFillColorDefault;
+      final unselectedBorder = FluentTheme.of(context).resources.controlStrokeColorDefault;
+      final unselectedText = FluentTheme.of(context).resources.textFillColorSecondary;
       return MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(
         onTap: onTap,
         child: AnimatedContainer(

@@ -44,7 +44,7 @@ class ThemeCenterPage extends StatelessWidget {
         ]),
         const SizedBox(height: 20),
 
-        _sectionTitle('外观模式', isDark),
+        _sectionTitle(context, '外观模式', isDark),
         const SizedBox(height: 8),
         Row(children: [
           Expanded(child: _modeChip('深色模式', isDark, () => state.setThemeMode('dark'), isDark)),
@@ -54,34 +54,34 @@ class ThemeCenterPage extends StatelessWidget {
 
         const SizedBox(height: 20),
 
-        _sectionTitle('主题预设', isDark),
+        _sectionTitle(context, '主题预设', isDark),
         const SizedBox(height: 8),
         Wrap(spacing: 10, runSpacing: 10, children: [
           for (final preset in _themePresets)
-            _buildPresetCard(preset, preset.primary == accent && preset.isDark == isDark, isDark, state),
+            _buildPresetCard(context, preset, preset.primary == accent && preset.isDark == isDark, isDark, state),
         ]),
 
         const SizedBox(height: 20),
 
-        _sectionTitle('强调色', isDark),
+        _sectionTitle(context, '强调色', isDark),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final opt in _accentOptions)
-            _buildAccentChip(opt, opt.color == accent, isDark, state),
+            _buildAccentChip(context, opt, opt.color == accent, isDark, state),
         ]),
 
         const SizedBox(height: 20),
 
-        _sectionTitle('自定义颜色', isDark),
+        _sectionTitle(context, '自定义颜色', isDark),
         const SizedBox(height: 8),
-        _buildCustomColorCard(isDark, state),
+        _buildCustomColorCard(context, isDark, state),
       ],
     );
   }
 
-  Widget _sectionTitle(String title, bool isDark) {
+  Widget _sectionTitle(BuildContext context, String title, bool isDark) {
     return Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
-      color: isDark ? const Color(0xFFC0C0E8) : const Color(0xFF5A5A80)));
+      color: FluentTheme.of(context).resources.textFillColorPrimary));
   }
 
   Widget _modeChip(String label, bool selected, VoidCallback onTap, bool isDark) {
@@ -98,11 +98,11 @@ class ThemeCenterPage extends StatelessWidget {
           decoration: BoxDecoration(
             color: selected ? accent.withValues(alpha: 0.15) : bgColor,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: selected ? accent : (isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)), width: selected ? 2 : 1),
+            border: Border.all(color: selected ? accent : (FluentTheme.of(context).resources.cardStrokeColorDefault), width: selected ? 2 : 1),
           ),
           child: Center(child: Text(label, style: TextStyle(
             fontSize: 14, fontWeight: selected ? FontWeight.w700 : FontWeight.normal,
-            color: selected ? accent : (isDark ? const Color(0xFFC0C0D8) : const Color(0xFF5A5A70)),
+            color: selected ? accent : (FluentTheme.of(context).resources.textFillColorSecondary),
           ))),
         ),
       ),
@@ -110,7 +110,7 @@ class ThemeCenterPage extends StatelessWidget {
     });
   }
 
-  Widget _buildPresetCard(_ThemePreset preset, bool selected, bool isDark, AppState state) {
+  Widget _buildPresetCard(BuildContext context, _ThemePreset preset, bool selected, bool isDark, AppState state) {
     final bg = preset.isDark ? const Color(0xFF1A1A2E) : const Color(0xFFF5F5FA);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -125,7 +125,7 @@ class ThemeCenterPage extends StatelessWidget {
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: selected ? preset.primary : (isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)), width: selected ? 2.5 : 1),
+            border: Border.all(color: selected ? preset.primary : (FluentTheme.of(context).resources.cardStrokeColorDefault), width: selected ? 2.5 : 1),
             boxShadow: selected ? [BoxShadow(color: preset.primary.withValues(alpha: 0.3), blurRadius: 8, spreadRadius: 1)] : null,
           ),
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -143,7 +143,7 @@ class ThemeCenterPage extends StatelessWidget {
     );
   }
 
-  Widget _buildAccentChip(_AccentOption opt, bool selected, bool isDark, AppState state) {
+  Widget _buildAccentChip(BuildContext context, _AccentOption opt, bool selected, bool isDark, AppState state) {
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
@@ -154,7 +154,7 @@ class ThemeCenterPage extends StatelessWidget {
           decoration: BoxDecoration(
             color: selected ? opt.color.withValues(alpha: 0.15) : Colors.transparent,
             borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: selected ? opt.color : (isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8))),
+            border: Border.all(color: selected ? opt.color : (FluentTheme.of(context).resources.controlStrokeColorDefault)),
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Container(width: 14, height: 14, decoration: BoxDecoration(
@@ -163,21 +163,21 @@ class ThemeCenterPage extends StatelessWidget {
             )),
             const SizedBox(width: 6),
             Text(opt.name, style: TextStyle(fontSize: 12, fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-              color: selected ? opt.color : (isDark ? const Color(0xFFC0C0D8) : const Color(0xFF5A5A70)))),
+              color: selected ? opt.color : (FluentTheme.of(context).resources.textFillColorSecondary))),
           ]),
         ),
       ),
     );
   }
 
-  Widget _buildCustomColorCard(bool isDark, AppState state) {
-    final cardBg = isDark ? const Color(0xFF252540).withValues(alpha: 0.5) : const Color(0xFFF0F0FA).withValues(alpha: 0.5);
+  Widget _buildCustomColorCard(BuildContext context, bool isDark, AppState state) {
+    final cardBg = FluentTheme.of(context).resources.cardBackgroundFillColorDefault;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: cardBg,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)),
+        border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('输入十六进制颜色值', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
@@ -197,10 +197,10 @@ class ThemeCenterPage extends StatelessWidget {
           Container(width: 32, height: 32, decoration: BoxDecoration(
             color: state.accentColor,
             borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8)),
+            border: Border.all(color: FluentTheme.of(context).resources.controlStrokeColorDefault),
           )),
           const SizedBox(width: 8),
-          Text('当前: #${state.accentColor.toARGB32().toRadixString(16).substring(2).toUpperCase()}', style: TextStyle(fontSize: 12, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+          Text('当前: #${state.accentColor.toARGB32().toRadixString(16).substring(2).toUpperCase()}', style: TextStyle(fontSize: 12, color: FluentTheme.of(context).resources.textFillColorSecondary)),
         ]),
       ]),
     );

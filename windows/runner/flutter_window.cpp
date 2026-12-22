@@ -3,6 +3,7 @@
 
 #include <dwmapi.h>
 #include <mmsystem.h>
+#include <shellapi.h>
 #include <sstream>
 #include <optional>
 #include <algorithm>
@@ -24,6 +25,7 @@
 
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "advapi32.lib")
 
 // Debug logging macro — outputs to Visual Studio Output window and debug log
 #define CLICKER_DEBUG 0
@@ -81,6 +83,13 @@ static int64_t GetInt64(const flutter::EncodableValue& val) {
   if (const auto* p = std::get_if<int64_t>(&val)) return *p;
   if (const auto* p = std::get_if<int32_t>(&val)) return static_cast<int64_t>(*p);
   return 0;
+}
+
+static double GetDouble(const flutter::EncodableValue& val) {
+  if (const auto* p = std::get_if<double>(&val)) return *p;
+  if (const auto* p = std::get_if<int32_t>(&val)) return static_cast<double>(*p);
+  if (const auto* p = std::get_if<int64_t>(&val)) return static_cast<double>(*p);
+  return 0.0;
 }
 
 static void _prepareBackgroundTarget(HWND hwnd, int x, int y, int fromScreen,
@@ -439,6 +448,106 @@ static flutter::EncodableList _matchesToEncodable(const std::vector<MatchBox>& m
   flutter::EncodableMap meta;
   meta[flutter::EncodableValue("best_score")] = flutter::EncodableValue(bestScore);
   out.push_back(flutter::EncodableValue(meta));
+  return out;
+}
+
+struct ColorCluster {
+  int x = 0, y = 0, w = 0, h = 0;
+  int area = 0;
+  double cx = 0, cy = 0;
+};
+
+static inline void _rgbToHsv(uint8_t r, uint8_t g, uint8_t b, double& hue, int& sat, int& val) {
+  const int mx = std::max(std::max(r, g), b);
+  const int mn = std::min(std::min(r, g), b);
+  val = mx;
+  const int d = mx - mn;
+  sat = mx == 0 ? 0 : d * 255 / mx;
+  if (d == 0) { hue = 0; return; }
+  double hh;
+  if (mx == r) hh = 60.0 * std::fmod(static_cast<double>(g - b) / d, 6.0);
+  else if (mx == g) hh = 60.0 * (static_cast<double>(b - r) / d + 2.0);
+  else hh = 60.0 * (static_cast<double>(r - g) / d + 4.0);
+  if (hh < 0) hh += 360.0;
+  hue = hh;
+}
+
+// 按 HSV 阈值取连通域，返回质心/包围盒/像素数：视觉伺服要靠簇质心定位目标标记，
+// 单像素命中（findColor）会被同色噪点带偏
+static std::vector<ColorCluster> _colorClustersFromBgra(
+    const std::vector<uint8_t>& bgra, int w, int h,
+    double hMin, double hMax, int sMin, int vMin,
+    int minArea, int maxArea, int minWidth, int maxWidth, int maxResults) {
+  std::vector<ColorCluster> out;
+  const size_t n = static_cast<size_t>(w) * h;
+  if (n == 0 || bgra.size() < n * 4) return out;
+
+  std::vector<uint8_t> mask(n, 0);
+  const bool wrap = hMin > hMax;
+  for (int py = 0; py < h; py++) {
+    const uint8_t* row = bgra.data() + static_cast<size_t>(py) * w * 4;
+    uint8_t* mrow = mask.data() + static_cast<size_t>(py) * w;
+    for (int px = 0; px < w; px++) {
+      double hue; int sat, val;
+      _rgbToHsv(row[px * 4 + 2], row[px * 4 + 1], row[px * 4], hue, sat, val);
+      if (sat < sMin || val < vMin) continue;
+      const bool hueOk = wrap ? (hue >= hMin || hue <= hMax) : (hue >= hMin && hue <= hMax);
+      if (hueOk) mrow[px] = 1;
+    }
+  }
+
+  std::vector<int> stack;
+  stack.reserve(4096);
+  for (int py = 0; py < h; py++) {
+    for (int px = 0; px < w; px++) {
+      const int start = py * w + px;
+      if (!mask[start]) continue;
+      int minX = px, maxX = px, minY = py, maxY = py, area = 0;
+      long long sumX = 0, sumY = 0;
+      stack.clear();
+      stack.push_back(start);
+      mask[start] = 0;
+      while (!stack.empty()) {
+        const int idx = stack.back();
+        stack.pop_back();
+        const int cy = idx / w;
+        const int cx = idx - cy * w;
+        area++;
+        sumX += cx;
+        sumY += cy;
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+        for (int dy = -1; dy <= 1; dy++) {
+          const int ny = cy + dy;
+          if (ny < 0 || ny >= h) continue;
+          for (int dx = -1; dx <= 1; dx++) {
+            if (dx == 0 && dy == 0) continue;
+            const int nx = cx + dx;
+            if (nx < 0 || nx >= w) continue;
+            const int nIdx = ny * w + nx;
+            if (mask[nIdx]) { mask[nIdx] = 0; stack.push_back(nIdx); }
+          }
+        }
+      }
+      const int cw = maxX - minX + 1;
+      if (area < minArea || area > maxArea) continue;
+      if (cw < minWidth || cw > maxWidth) continue;
+      ColorCluster c;
+      c.x = minX;
+      c.y = minY;
+      c.w = cw;
+      c.h = maxY - minY + 1;
+      c.area = area;
+      c.cx = static_cast<double>(sumX) / area;
+      c.cy = static_cast<double>(sumY) / area;
+      out.push_back(c);
+    }
+  }
+
+  std::sort(out.begin(), out.end(), [](const ColorCluster& a, const ColorCluster& b) { return a.area > b.area; });
+  if (static_cast<int>(out.size()) > maxResults) out.resize(maxResults);
   return out;
 }
 
@@ -1120,6 +1229,17 @@ static DWORD WINAPI HoldTriggerThreadFunc(LPVOID param) {
   return 0;
 }
 
+static bool IsProcessElevated() {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+  TOKEN_ELEVATION elevation{};
+  DWORD size = sizeof(elevation);
+  const BOOL ok =
+      GetTokenInformation(token, TokenElevation, &elevation, size, &size);
+  CloseHandle(token);
+  return ok != 0 && elevation.TokenIsElevated != 0;
+}
+
 // Key capture mode for UI key selection
 static bool g_capturing_key = false;
 static flutter::MethodChannel<flutter::EncodableValue>* g_capture_channel = nullptr;
@@ -1568,6 +1688,9 @@ FlutterWindow::FlutterWindow(const flutter::DartProject& project)
 
 FlutterWindow::~FlutterWindow() {}
 
+static HWND BackgroundKeyTarget(HWND target);
+static void PostBackgroundKey(HWND target, int vk, bool down);
+
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
     return false;
@@ -1922,13 +2045,244 @@ bool FlutterWindow::OnCreate() {
           }
 
           result->Success(flutter::EncodableValue(std::move(pixels)));
+        } else if (call.method_name() == "frameSignature") {
+          const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
+          if (!args || args->size() < 6) {
+            result->Error("INVALID_ARGS", "Expected [x, y, w, h, cols, rows]");
+            return;
+          }
+          int x = GetInt(args->at(0));
+          int y = GetInt(args->at(1));
+          int w = GetInt(args->at(2));
+          int h = GetInt(args->at(3));
+          int cols = GetInt(args->at(4));
+          int rows = GetInt(args->at(5));
+          if (w <= 0 || h <= 0 || w > 3840 || h > 2160) {
+            result->Error("INVALID_SIZE", "Capture size out of range");
+            return;
+          }
+          cols = cols < 2 ? 2 : (cols > 64 ? 64 : cols);
+          rows = rows < 2 ? 2 : (rows > 64 ? 64 : rows);
+
+          UINT dpi = GetDpiForWindow(nullptr);
+          if (dpi == 0) dpi = 96;
+          double dpiScale = dpi / 96.0;
+          int physX = static_cast<int>(x * dpiScale);
+          int physY = static_cast<int>(y * dpiScale);
+          int physW = static_cast<int>(std::ceil(w * dpiScale));
+          int physH = static_cast<int>(std::ceil(h * dpiScale));
+
+          HDC hdcScreen = GetDC(nullptr);
+          HDC hdcMem = CreateCompatibleDC(hdcScreen);
+          HBITMAP hBitmap = CreateCompatibleBitmap(hdcScreen, physW, physH);
+          HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
+          BitBlt(hdcMem, 0, 0, physW, physH, hdcScreen, physX, physY, SRCCOPY);
+
+          BITMAPINFOHEADER bi = {};
+          bi.biSize = sizeof(BITMAPINFOHEADER);
+          bi.biWidth = physW;
+          bi.biHeight = -physH;
+          bi.biPlanes = 1;
+          bi.biBitCount = 32;
+          bi.biCompression = BI_RGB;
+
+          std::vector<uint8_t> physPixels(static_cast<size_t>(physW) * physH * 4);
+          GetDIBits(hdcMem, hBitmap, 0, physH, physPixels.data(), (BITMAPINFO*)&bi, DIB_RGB_COLORS);
+
+          SelectObject(hdcMem, hOld);
+          DeleteObject(hBitmap);
+          DeleteDC(hdcMem);
+          ReleaseDC(nullptr, hdcScreen);
+
+          std::vector<uint8_t> sig(static_cast<size_t>(cols) * rows);
+          for (int r = 0; r < rows; r++) {
+            int y0 = r * physH / rows;
+            int y1 = (r + 1) * physH / rows;
+            if (y1 <= y0) y1 = y0 + 1;
+            if (y1 > physH) y1 = physH;
+            for (int c = 0; c < cols; c++) {
+              int x0 = c * physW / cols;
+              int x1 = (c + 1) * physW / cols;
+              if (x1 <= x0) x1 = x0 + 1;
+              if (x1 > physW) x1 = physW;
+              uint64_t sum = 0;
+              int n = 0;
+              for (int yy = y0; yy < y1; yy++) {
+                const uint8_t* rowPtr = physPixels.data() + static_cast<size_t>(yy) * physW * 4;
+                for (int xx = x0; xx < x1; xx++) {
+                  const uint8_t* p = rowPtr + static_cast<size_t>(xx) * 4;
+                  sum += (p[0] * 29 + p[1] * 150 + p[2] * 77) >> 8;
+                  n++;
+                }
+              }
+              sig[static_cast<size_t>(r) * cols + c] = n > 0 ? static_cast<uint8_t>(sum / n) : 0;
+            }
+          }
+          result->Success(flutter::EncodableValue(sig));
         } else if (call.method_name() == "getScreenSize") {
           int w = GetSystemMetrics(SM_CXSCREEN);
           int h = GetSystemMetrics(SM_CYSCREEN);
+          UINT dpi = GetDpiForWindow(nullptr);
+          if (dpi == 0) dpi = 96;
           flutter::EncodableMap sizeMap;
           sizeMap[flutter::EncodableValue("width")] = flutter::EncodableValue(w);
           sizeMap[flutter::EncodableValue("height")] = flutter::EncodableValue(h);
+          sizeMap[flutter::EncodableValue("dpiScale")] = flutter::EncodableValue(dpi / 96.0);
           result->Success(flutter::EncodableValue(sizeMap));
+        } else if (call.method_name() == "findColorClusters") {
+          const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
+          if (!args || args->size() < 13) {
+            result->Error("INVALID_ARGS", "Expected 13 args");
+            return;
+          }
+          const int x = GetInt(args->at(0));
+          const int y = GetInt(args->at(1));
+          const int w = GetInt(args->at(2));
+          const int h = GetInt(args->at(3));
+          const double hueMin = GetDouble(args->at(4));
+          const double hueMax = GetDouble(args->at(5));
+          const int satMin = GetInt(args->at(6));
+          const int valMin = GetInt(args->at(7));
+          const int minArea = GetInt(args->at(8));
+          const int maxArea = GetInt(args->at(9));
+          const int minWidth = GetInt(args->at(10));
+          const int maxWidth = GetInt(args->at(11));
+          int maxResults = GetInt(args->at(12));
+          if (w <= 0 || h <= 0 || w > 3840 || h > 2160) {
+            result->Error("INVALID_SIZE", "Region out of range");
+            return;
+          }
+          if (maxResults <= 0) maxResults = 1;
+          if (maxResults > 64) maxResults = 64;
+
+          UINT dpi = GetDpiForWindow(nullptr);
+          if (dpi == 0) dpi = 96;
+          const double dpiScale = dpi / 96.0;
+          const int physX = static_cast<int>(x * dpiScale);
+          const int physY = static_cast<int>(y * dpiScale);
+          const int physW = static_cast<int>(std::ceil(w * dpiScale));
+          const int physH = static_cast<int>(std::ceil(h * dpiScale));
+
+          HDC hdcScreen = GetDC(nullptr);
+          HDC hdcMem = CreateCompatibleDC(hdcScreen);
+          HBITMAP hBitmap = CreateCompatibleBitmap(hdcScreen, physW, physH);
+          HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
+          BitBlt(hdcMem, 0, 0, physW, physH, hdcScreen, physX, physY, SRCCOPY);
+
+          BITMAPINFOHEADER bi = {};
+          bi.biSize = sizeof(BITMAPINFOHEADER);
+          bi.biWidth = physW;
+          bi.biHeight = -physH;
+          bi.biPlanes = 1;
+          bi.biBitCount = 32;
+          bi.biCompression = BI_RGB;
+
+          std::vector<uint8_t> pixels(static_cast<size_t>(physW) * physH * 4);
+          GetDIBits(hdcMem, hBitmap, 0, physH, pixels.data(), (BITMAPINFO*)&bi, DIB_RGB_COLORS);
+
+          SelectObject(hdcMem, hOld);
+          DeleteObject(hBitmap);
+          DeleteDC(hdcMem);
+          ReleaseDC(nullptr, hdcScreen);
+
+          const size_t total = static_cast<size_t>(physW) * physH;
+          std::vector<uint8_t> mask(total, 0);
+          for (size_t i = 0; i < total; ++i) {
+            const int b = pixels[i * 4];
+            const int g = pixels[i * 4 + 1];
+            const int r = pixels[i * 4 + 2];
+            const int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            const int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            if (mx < valMin) continue;
+            const int diff = mx - mn;
+            if (diff == 0 || diff * 255 < satMin * mx) continue;
+            double hue;
+            if (mx == r) {
+              hue = 60.0 * (static_cast<double>(g - b) / diff);
+            } else if (mx == g) {
+              hue = 60.0 * (static_cast<double>(b - r) / diff + 2.0);
+            } else {
+              hue = 60.0 * (static_cast<double>(r - g) / diff + 4.0);
+            }
+            if (hue < 0) hue += 360.0;
+            const bool hit = hueMin <= hueMax ? (hue >= hueMin && hue <= hueMax)
+                                              : (hue >= hueMin || hue <= hueMax);
+            if (hit) mask[i] = 1;
+          }
+
+          struct ColorCluster {
+            int minX, maxX, minY, maxY, area;
+            double sumX, sumY;
+          };
+          std::vector<ColorCluster> clusters;
+          std::vector<int32_t> stack;
+          stack.reserve(4096);
+          for (int sy = 0; sy < physH; ++sy) {
+            for (int sx = 0; sx < physW; ++sx) {
+              const size_t seed = static_cast<size_t>(sy) * physW + sx;
+              if (!mask[seed]) continue;
+              ColorCluster c;
+              c.minX = sx; c.maxX = sx; c.minY = sy; c.maxY = sy;
+              c.area = 0; c.sumX = 0; c.sumY = 0;
+              mask[seed] = 0;
+              stack.clear();
+              stack.push_back(static_cast<int32_t>(seed));
+              while (!stack.empty()) {
+                const int32_t cur = stack.back();
+                stack.pop_back();
+                const int cy2 = cur / physW;
+                const int cx2 = cur - cy2 * physW;
+                c.area++;
+                c.sumX += cx2;
+                c.sumY += cy2;
+                if (cx2 < c.minX) c.minX = cx2;
+                if (cx2 > c.maxX) c.maxX = cx2;
+                if (cy2 < c.minY) c.minY = cy2;
+                if (cy2 > c.maxY) c.maxY = cy2;
+                if (cx2 > 0) {
+                  const size_t n = static_cast<size_t>(cur - 1);
+                  if (mask[n]) { mask[n] = 0; stack.push_back(static_cast<int32_t>(n)); }
+                }
+                if (cx2 + 1 < physW) {
+                  const size_t n = static_cast<size_t>(cur + 1);
+                  if (mask[n]) { mask[n] = 0; stack.push_back(static_cast<int32_t>(n)); }
+                }
+                if (cy2 > 0) {
+                  const size_t n = static_cast<size_t>(cur) - physW;
+                  if (mask[n]) { mask[n] = 0; stack.push_back(static_cast<int32_t>(n)); }
+                }
+                if (cy2 + 1 < physH) {
+                  const size_t n = static_cast<size_t>(cur) + physW;
+                  if (mask[n]) { mask[n] = 0; stack.push_back(static_cast<int32_t>(n)); }
+                }
+              }
+              if (c.area < minArea || c.area > maxArea) continue;
+              const int cw = c.maxX - c.minX + 1;
+              const int ch = c.maxY - c.minY + 1;
+              if (cw < minWidth || cw > maxWidth) continue;
+              if (ch > maxWidth) continue;
+              clusters.push_back(c);
+            }
+          }
+          std::sort(clusters.begin(), clusters.end(),
+                    [](const ColorCluster& a, const ColorCluster& b) { return a.area > b.area; });
+          if (static_cast<int>(clusters.size()) > maxResults) clusters.resize(maxResults);
+
+          flutter::EncodableList out;
+          for (const auto& c : clusters) {
+            const double cxLogical = x + (c.sumX / c.area) / dpiScale;
+            const double cyLogical = y + (c.sumY / c.area) / dpiScale;
+            flutter::EncodableMap m;
+            m[flutter::EncodableValue("x")] = flutter::EncodableValue(x + static_cast<int>(c.minX / dpiScale));
+            m[flutter::EncodableValue("y")] = flutter::EncodableValue(y + static_cast<int>(c.minY / dpiScale));
+            m[flutter::EncodableValue("width")] = flutter::EncodableValue(static_cast<int>(std::ceil((c.maxX - c.minX + 1) / dpiScale)));
+            m[flutter::EncodableValue("height")] = flutter::EncodableValue(static_cast<int>(std::ceil((c.maxY - c.minY + 1) / dpiScale)));
+            m[flutter::EncodableValue("area")] = flutter::EncodableValue(c.area);
+            m[flutter::EncodableValue("cx")] = flutter::EncodableValue(cxLogical);
+            m[flutter::EncodableValue("cy")] = flutter::EncodableValue(cyLogical);
+            out.push_back(flutter::EncodableValue(m));
+          }
+          result->Success(flutter::EncodableValue(out));
         } else if (call.method_name() == "getForegroundWindowTitle") {
           HWND hwnd = GetForegroundWindow();
           if (hwnd) {
@@ -2474,6 +2828,83 @@ bool FlutterWindow::OnCreate() {
             }
             PostMessage(hwnd, g_findimage_result_msg, (WPARAM)resultId, 0);
           }).detach();
+        } else if (call.method_name() == "findColorClusters") {
+          // Args: [x, y, w, h, hMin, hMax, sMin, vMin, minArea, maxArea, minWidth, maxWidth, maxResults]
+          const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
+          if (!args || args->size() < 13) {
+            result->Error("INVALID_ARGS", "Expected [x, y, w, h, hMin, hMax, sMin, vMin, minArea, maxArea, minWidth, maxWidth, maxResults]");
+            return;
+          }
+          const int x = GetInt(args->at(0));
+          const int y = GetInt(args->at(1));
+          const int w = GetInt(args->at(2));
+          const int h = GetInt(args->at(3));
+          const double hMin = GetDouble(args->at(4));
+          const double hMax = GetDouble(args->at(5));
+          const int sMin = GetInt(args->at(6));
+          const int vMin = GetInt(args->at(7));
+          const int minArea = GetInt(args->at(8));
+          const int maxArea = GetInt(args->at(9));
+          const int minWidth = GetInt(args->at(10));
+          const int maxWidth = GetInt(args->at(11));
+          int maxResults = GetInt(args->at(12));
+          if (maxResults < 1) maxResults = 1;
+          if (maxResults > 64) maxResults = 64;
+          if (w <= 0 || h <= 0 || w > 3840 || h > 2160) {
+            result->Error("INVALID_SIZE", "Capture size out of range");
+            return;
+          }
+
+          UINT dpi = GetDpiForWindow(nullptr);
+          if (dpi == 0) dpi = 96;
+          const double dpiScale = dpi / 96.0;
+          const int physX = static_cast<int>(x * dpiScale);
+          const int physY = static_cast<int>(y * dpiScale);
+          const int physW = static_cast<int>(std::ceil(w * dpiScale));
+          const int physH = static_cast<int>(std::ceil(h * dpiScale));
+
+          HDC hdcScreen = GetDC(nullptr);
+          HDC hdcMem = CreateCompatibleDC(hdcScreen);
+          HBITMAP hBitmap = CreateCompatibleBitmap(hdcScreen, physW, physH);
+          HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
+          BitBlt(hdcMem, 0, 0, physW, physH, hdcScreen, physX, physY, SRCCOPY);
+
+          BITMAPINFOHEADER bi = {};
+          bi.biSize = sizeof(BITMAPINFOHEADER);
+          bi.biWidth = physW;
+          bi.biHeight = -physH;
+          bi.biPlanes = 1;
+          bi.biBitCount = 32;
+          bi.biCompression = BI_RGB;
+
+          std::vector<uint8_t> physPixels(static_cast<size_t>(physW) * physH * 4);
+          GetDIBits(hdcMem, hBitmap, 0, physH, physPixels.data(), (BITMAPINFO*)&bi, DIB_RGB_COLORS);
+          SelectObject(hdcMem, hOld);
+          DeleteObject(hBitmap);
+          DeleteDC(hdcMem);
+          ReleaseDC(nullptr, hdcScreen);
+
+          const auto clusters = _colorClustersFromBgra(
+              physPixels, physW, physH, hMin, hMax, sMin, vMin,
+              static_cast<int>(minArea * dpiScale * dpiScale),
+              static_cast<int>(maxArea * dpiScale * dpiScale),
+              static_cast<int>(minWidth * dpiScale),
+              static_cast<int>(maxWidth * dpiScale),
+              maxResults);
+
+          flutter::EncodableList out;
+          for (const auto& c : clusters) {
+            flutter::EncodableMap m;
+            m[flutter::EncodableValue("x")] = flutter::EncodableValue(x + static_cast<int>(c.x / dpiScale));
+            m[flutter::EncodableValue("y")] = flutter::EncodableValue(y + static_cast<int>(c.y / dpiScale));
+            m[flutter::EncodableValue("width")] = flutter::EncodableValue(static_cast<int>(std::ceil(c.w / dpiScale)));
+            m[flutter::EncodableValue("height")] = flutter::EncodableValue(static_cast<int>(std::ceil(c.h / dpiScale)));
+            m[flutter::EncodableValue("cx")] = flutter::EncodableValue(x + c.cx / dpiScale);
+            m[flutter::EncodableValue("cy")] = flutter::EncodableValue(y + c.cy / dpiScale);
+            m[flutter::EncodableValue("area")] = flutter::EncodableValue(c.area);
+            out.push_back(flutter::EncodableValue(m));
+          }
+          result->Success(flutter::EncodableValue(out));
         } else if (call.method_name() == "dumpElements") {
           // Args: [maxDepth, maxElements, rootHwnd]
           const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
@@ -3674,6 +4105,68 @@ bool FlutterWindow::OnCreate() {
             return TRUE;
           }, reinterpret_cast<LPARAM>(&windowList));
           result->Success(flutter::EncodableValue(windowList));
+        } else if (call.method_name() == "windowAtPoint") {
+          // args: [screenX, screenY] -> {hwnd, clientX, clientY}
+          const auto* ptArgs = std::get_if<flutter::EncodableList>(call.arguments());
+          if (!ptArgs || ptArgs->size() < 2) {
+            result->Error("INVALID_ARGS", "Expected [screenX, screenY]");
+            return;
+          }
+          POINT pt = {GetInt(ptArgs->at(0)), GetInt(ptArgs->at(1))};
+          HWND under = WindowFromPoint(pt);
+          HWND self = GetHandle();
+          if (!under || under == self || IsChild(self, under)) {
+            result->Success(flutter::EncodableValue(flutter::EncodableMap{
+                {flutter::EncodableValue("hwnd"), flutter::EncodableValue(static_cast<int64_t>(0))},
+            }));
+            return;
+          }
+          POINT client = pt;
+          ScreenToClient(under, &client);
+          result->Success(flutter::EncodableValue(flutter::EncodableMap{
+              {flutter::EncodableValue("hwnd"),
+               flutter::EncodableValue(static_cast<int64_t>(reinterpret_cast<intptr_t>(under)))},
+              {flutter::EncodableValue("clientX"), flutter::EncodableValue(client.x)},
+              {flutter::EncodableValue("clientY"), flutter::EncodableValue(client.y)},
+          }));
+        } else if (call.method_name() == "isWindowAlive") {
+          const auto* aliveArgs = std::get_if<flutter::EncodableList>(call.arguments());
+          const int64_t hwnd = (aliveArgs && !aliveArgs->empty()) ? GetInt(aliveArgs->at(0)) : 0;
+          result->Success(flutter::EncodableValue(hwnd != 0 && IsWindow((HWND)(intptr_t)hwnd) != 0));
+        } else if (call.method_name() == "backgroundKey") {
+          const auto* bkArgs = std::get_if<flutter::EncodableList>(call.arguments());
+          if (!bkArgs || bkArgs->size() < 3) {
+            result->Error("INVALID_ARGS", "Expected [hwnd, vk, down]");
+            return;
+          }
+          const int64_t hwnd = GetInt(bkArgs->at(0));
+          const int vk = GetInt(bkArgs->at(1));
+          const auto* downPtr = std::get_if<bool>(&bkArgs->at(2));
+          const bool down = downPtr ? *downPtr : true;
+          if (hwnd == 0 || !IsWindow((HWND)(intptr_t)hwnd)) {
+            result->Success(flutter::EncodableValue(false));
+            return;
+          }
+          PostBackgroundKey((HWND)(intptr_t)hwnd, vk, down);
+          result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "backgroundType") {
+          const auto* btArgs = std::get_if<flutter::EncodableList>(call.arguments());
+          const auto* textPtr = (btArgs && btArgs->size() >= 2) ? std::get_if<std::string>(&btArgs->at(1)) : nullptr;
+          const int64_t hwnd = (btArgs && !btArgs->empty()) ? GetInt(btArgs->at(0)) : 0;
+          if (hwnd == 0 || !IsWindow((HWND)(intptr_t)hwnd) || !textPtr) {
+            result->Success(flutter::EncodableValue(false));
+            return;
+          }
+          const int wlen = MultiByteToWideChar(CP_UTF8, 0, textPtr->c_str(), (int)textPtr->size(), nullptr, 0);
+          std::wstring wide(wlen, L'\0');
+          if (wlen > 0) {
+            MultiByteToWideChar(CP_UTF8, 0, textPtr->c_str(), (int)textPtr->size(), wide.data(), wlen);
+          }
+          HWND h = BackgroundKeyTarget((HWND)(intptr_t)hwnd);
+          for (wchar_t ch : wide) {
+            PostMessage(h, WM_CHAR, (WPARAM)ch, 1);
+          }
+          result->Success(flutter::EncodableValue(true));
         } else if (call.method_name() == "getForegroundWindow") {
           HWND fg = GetForegroundWindow();
           result->Success(flutter::EncodableValue(static_cast<int64_t>(reinterpret_cast<intptr_t>(fg))));
@@ -3884,6 +4377,22 @@ bool FlutterWindow::OnCreate() {
         } else if (call.method_name() == "minimizeWindow") {
           ShowWindow(GetHandle(), SW_MINIMIZE);
           result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "isElevated") {
+          result->Success(flutter::EncodableValue(IsProcessElevated()));
+        } else if (call.method_name() == "relaunchAsAdmin") {
+          wchar_t exe_path[MAX_PATH];
+          if (GetModuleFileNameW(nullptr, exe_path, MAX_PATH) == 0) {
+            result->Error("FAILED", "GetModuleFileNameW failed");
+            return;
+          }
+          const HINSTANCE launched = ShellExecuteW(
+              nullptr, L"runas", exe_path, nullptr, nullptr, SW_SHOWNORMAL);
+          if (reinterpret_cast<INT_PTR>(launched) <= 32) {
+            result->Error("DENIED", "runas launch failed");
+            return;
+          }
+          result->Success(flutter::EncodableValue(true));
+          PostQuitMessage(0);
         } else {
           result->NotImplemented();
         }
@@ -4715,22 +5224,59 @@ void FlutterWindow::ShowTrayMenu() {
 // - Minimum interval: 1ms. Sub-ms is physically impossible with SendInput.
 // Note: g_clicker struct is defined earlier in the file (before MessageHandler).
 
+// 后台按键：把键盘消息投递给目标窗口，不抢焦点
+static HWND BackgroundKeyTarget(HWND target) {
+  if (!target || !IsWindow(target)) return nullptr;
+  DWORD tid = GetWindowThreadProcessId(target, nullptr);
+  if (tid) {
+    GUITHREADINFO gti = {};
+    gti.cbSize = sizeof(GUITHREADINFO);
+    if (GetGUIThreadInfo(tid, &gti) && gti.hwndFocus && IsWindow(gti.hwndFocus)) {
+      return gti.hwndFocus;
+    }
+  }
+  return target;
+}
+
+static void PostBackgroundKey(HWND target, int vk, bool down) {
+  HWND h = BackgroundKeyTarget(target);
+  if (!h) return;
+  LPARAM lparam = 1 | ((LPARAM)(MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC) & 0xFF) << 16);
+  if (!down) lparam |= (LPARAM)0xC0000000LL;
+  PostMessage(h, down ? WM_KEYDOWN : WM_KEYUP, (WPARAM)vk, lparam);
+}
+
 static void SendOneClick() {
   // 前台输入直接在本线程调用 mouse_event/keybd_event（线程安全 API）。
   // 不再 PostMessage 到 UI 线程 —— 旧路径受 Flutter 消息循环吞吐限制，
   // UI 繁忙时点击延迟/丢失。
   if (g_clicker.is_keyboard) {
+    const bool bg = g_clicker.background_mode && g_clicker.target_hwnd;
+    if (bg && !IsWindow(g_clicker.target_hwnd)) {
+      g_clicker.stop_requested = true;
+      return;
+    }
     if (g_clicker.key_action_mode == 0) {
-      keybd_event(static_cast<BYTE>(g_clicker.key_vk), 0, 0, 0);
-      keybd_event(static_cast<BYTE>(g_clicker.key_vk), 0, KEYEVENTF_KEYUP, 0);
+      if (bg) {
+        PostBackgroundKey(g_clicker.target_hwnd, g_clicker.key_vk, true);
+        PostBackgroundKey(g_clicker.target_hwnd, g_clicker.key_vk, false);
+      } else {
+        keybd_event(static_cast<BYTE>(g_clicker.key_vk), 0, 0, 0);
+        keybd_event(static_cast<BYTE>(g_clicker.key_vk), 0, KEYEVENTF_KEYUP, 0);
+      }
     } else if (g_clicker.key_action_mode == 2) {
       int n = g_clicker.combo_key_count;
       if (n > 8) n = 8;
-      for (int i = 0; i < n; i++) {
-        keybd_event(static_cast<BYTE>(g_clicker.combo_keys[i]), 0, 0, 0);
-      }
-      for (int i = 0; i < n; i++) {
-        keybd_event(static_cast<BYTE>(g_clicker.combo_keys[i]), 0, KEYEVENTF_KEYUP, 0);
+      if (bg) {
+        for (int i = 0; i < n; i++) PostBackgroundKey(g_clicker.target_hwnd, g_clicker.combo_keys[i], true);
+        for (int i = 0; i < n; i++) PostBackgroundKey(g_clicker.target_hwnd, g_clicker.combo_keys[i], false);
+      } else {
+        for (int i = 0; i < n; i++) {
+          keybd_event(static_cast<BYTE>(g_clicker.combo_keys[i]), 0, 0, 0);
+        }
+        for (int i = 0; i < n; i++) {
+          keybd_event(static_cast<BYTE>(g_clicker.combo_keys[i]), 0, KEYEVENTF_KEYUP, 0);
+        }
       }
     }
     g_clicker.click_count++;
@@ -4738,6 +5284,10 @@ static void SendOneClick() {
   }
 
   if (g_clicker.background_mode && g_clicker.target_hwnd) {
+    if (!IsWindow(g_clicker.target_hwnd)) {
+      g_clicker.stop_requested = true;
+      return;
+    }
     // Scroll buttons not supported in background mode
     if (g_clicker.button >= 5) {
       g_clicker.click_count++;
@@ -4862,14 +5412,24 @@ static DWORD WINAPI ClickerThreadFunc(LPVOID param) {
 
   // Keyboard hold mode: press key once, wait for stop, then release
   if (g_clicker.is_keyboard && g_clicker.key_action_mode == 1) {
-    keybd_event(static_cast<BYTE>(g_clicker.key_vk), 0, 0, 0);
+    const bool bg = g_clicker.background_mode && g_clicker.target_hwnd &&
+                    IsWindow(g_clicker.target_hwnd);
+    if (bg) {
+      PostBackgroundKey(g_clicker.target_hwnd, g_clicker.key_vk, true);
+    } else {
+      keybd_event(static_cast<BYTE>(g_clicker.key_vk), 0, 0, 0);
+    }
     g_clicker.click_count++;
 
     while (IsCurrentGeneration(my_generation) && !g_clicker.stop_requested) {
       if (!waitInterval()) break;
     }
 
-    keybd_event(static_cast<BYTE>(g_clicker.key_vk), 0, KEYEVENTF_KEYUP, 0);
+    if (bg) {
+      PostBackgroundKey(g_clicker.target_hwnd, g_clicker.key_vk, false);
+    } else {
+      keybd_event(static_cast<BYTE>(g_clicker.key_vk), 0, KEYEVENTF_KEYUP, 0);
+    }
   } else {
     // Normal repeat/combo/mouse mode
     while (IsCurrentGeneration(my_generation) && !g_clicker.stop_requested) {
@@ -4885,7 +5445,10 @@ static DWORD WINAPI ClickerThreadFunc(LPVOID param) {
   if (timer) CloseHandle(timer);
   timeEndPeriod(1);
 
-  g_clicker.running = false;
+  // 旧线程退出时不能覆盖新一代的 running（停止后立即重启会撞上）
+  if (IsCurrentGeneration(my_generation)) {
+    g_clicker.running = false;
+  }
 
   // 退出通知带线程自己的 generation —— UI 线程只认当前代，
   // 防止「停止后立即重启」时旧线程的退出消息误杀新会话。
@@ -4932,6 +5495,12 @@ void FlutterWindow::StartFastClicker(int intervalUs, int x, int y, int button, i
   g_clicker.target_count = targetCount;
   g_clicker.stop_requested = false;
   g_clicker.running = true;
+  // 目标窗口已关闭时不能静默空转：退回前台点击，让输入仍然生效
+  if (bgMode && (!targetHwnd || !IsWindow(targetHwnd))) {
+    bgMode = false;
+    targetHwnd = nullptr;
+  }
+
   g_clicker.channel = platform_channel_.get();
   g_clicker.background_mode = bgMode;
   g_clicker.target_hwnd = targetHwnd;

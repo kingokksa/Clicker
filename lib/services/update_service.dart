@@ -2,8 +2,10 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:archive/archive.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:window_manager/window_manager.dart';
 import 'app_paths.dart';
 
@@ -28,6 +30,7 @@ class UpdateService extends ChangeNotifier {
   String get currentVersion => _currentVersion;
   String get latestVersion => _latestVersion;
   String get releaseNotes => _releaseNotes;
+  String get downloadUrl => _downloadUrl;
   bool get checking => _checking;
   bool get downloading => _downloading;
   double get downloadProgress => _downloadProgress;
@@ -62,30 +65,55 @@ class UpdateService extends ChangeNotifier {
       _releaseNotes = (json['body'] as String?) ?? '';
 
       final assets = json['assets'] as List<dynamic>? ?? [];
-      String? zipUrl;
-      for (final asset in assets) {
-        final name = (asset['name'] as String?)?.toLowerCase() ?? '';
-        if (name.endsWith('.zip') && (name.contains('win') || name.contains('windows'))) {
-          zipUrl = asset['browser_download_url'] as String?;
-          break;
-        }
-      }
-      if (zipUrl == null) {
+      String? targetUrl;
+      if (Platform.isAndroid) {
+        final info = await PackageInfo.fromPlatform();
+        final lite = info.packageName.endsWith('.lite');
+        final flavor = lite ? 'lite' : 'full';
         for (final asset in assets) {
-          final name = (asset['name'] as String?) ?? '';
-          if (name.endsWith('.zip')) {
-            zipUrl = asset['browser_download_url'] as String?;
+          final name = (asset['name'] as String?)?.toLowerCase() ?? '';
+          if (name.endsWith('.apk') &&
+              name.contains('android') &&
+              name.contains(flavor)) {
+            targetUrl = asset['browser_download_url'] as String?;
             break;
           }
         }
+        if (targetUrl == null) {
+          for (final asset in assets) {
+            final name = (asset['name'] as String?)?.toLowerCase() ?? '';
+            if (name.endsWith('.apk') && name.contains('android')) {
+              targetUrl = asset['browser_download_url'] as String?;
+              break;
+            }
+          }
+        }
+      } else {
+        for (final asset in assets) {
+          final name = (asset['name'] as String?)?.toLowerCase() ?? '';
+          if (name.endsWith('.zip') &&
+              (name.contains('win') || name.contains('windows'))) {
+            targetUrl = asset['browser_download_url'] as String?;
+            break;
+          }
+        }
+        if (targetUrl == null) {
+          for (final asset in assets) {
+            final name = (asset['name'] as String?) ?? '';
+            if (name.endsWith('.zip')) {
+              targetUrl = asset['browser_download_url'] as String?;
+              break;
+            }
+          }
+        }
       }
-      _downloadUrl = zipUrl ?? '';
+      _downloadUrl = targetUrl ?? '';
 
       _updateAvailable = _latestVersion.isNotEmpty &&
           _compareVersions(_latestVersion, _currentVersion) > 0;
 
       if (_downloadUrl.isEmpty && _updateAvailable) {
-        _updateError = '未找到 Windows 更新包';
+        _updateError = Platform.isAndroid ? '未找到 Android 更新包' : '未找到 Windows 更新包';
       }
     } catch (e) {
       _updateError = '检查更新失败: $e';
@@ -95,7 +123,24 @@ class UpdateService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<bool> openDownloadPage() async {
+    if (_downloadUrl.isEmpty) return false;
+    try {
+      if (Platform.isAndroid) {
+        const channel = MethodChannel('com.clicker.pro/platform');
+        await channel.invokeMethod('openUrl', {'url': _downloadUrl});
+        return true;
+      }
+      if (Platform.isWindows) {
+        await Process.run('cmd', ['/c', 'start', _downloadUrl]);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   Future<bool> downloadAndInstall() async {
+    if (!Platform.isWindows) return false;
     if (_downloading || _downloadUrl.isEmpty) return false;
     _downloading = true;
     _downloadProgress = 0;

@@ -70,3 +70,5 @@ plugins/*/windows/*.lib
 .pi-lens/
 .kotlin/
 AGENTS.md
+*.md
+!/README.md

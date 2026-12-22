@@ -250,7 +250,7 @@ class HomeScreenState extends State<HomeScreen> with WindowListener, TickerProvi
     _isClosing = true;
     final state = context.read<AppState>();
     state.clickService.stop();
-    state.stopMacro();
+    state.stopAutomation();
     state.cancelRecording();
     state.platformInput.stopListening();
     unawaited(PluginManager.instance.shutdown());
@@ -385,7 +385,7 @@ class HomeScreenState extends State<HomeScreen> with WindowListener, TickerProvi
           child: Text('C', style: TextStyle(
             fontSize: 14, fontWeight: FontWeight.w700,
             fontFamily: 'Segoe UI Variable, Segoe UI, Microsoft YaHei UI',
-            color: isDark ? const Color(0xFFC0C0E8) : const Color(0xFF5A5A80),
+            color: FluentTheme.of(context).resources.textFillColorPrimary,
           )),
         ),
         Expanded(child: ListView.builder(
@@ -517,7 +517,7 @@ class _GlassTitleBar extends StatelessWidget {
           : const Color(0xFFF0F0FA).withValues(alpha: 0.88),
         border: Border(
           bottom: BorderSide(
-            color: isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0),
+            color: FluentTheme.of(context).resources.cardStrokeColorDefault,
             width: 1,
           ),
         ),
@@ -534,7 +534,7 @@ class _GlassTitleBar extends StatelessWidget {
             Text('Clicker', style: TextStyle(
               fontSize: 12, fontWeight: FontWeight.w600,
               fontFamily: 'Segoe UI Variable, Segoe UI, Microsoft YaHei UI',
-              color: isDark ? const Color(0xFFC0C0E8) : const Color(0xFF5A5A80),
+              color: FluentTheme.of(context).resources.textFillColorPrimary,
             )),
           ]),
         )),
@@ -659,7 +659,7 @@ class _WindowButtonState extends State<_WindowButton> with SingleTickerProviderS
   @override
   Widget build(BuildContext context) {
     final bgColor = widget.isClose
-      ? (_hovering ? Colors.red : Colors.transparent)
+      ? (_hovering ? FluentTheme.of(context).resources.systemFillColorCritical : Colors.transparent)
       : (_hovering ? (widget.isDark ? const Color(0xFF404060) : const Color(0xFFE0E0F0)) : Colors.transparent);
     return Tooltip(
       message: widget.tooltip ?? '',

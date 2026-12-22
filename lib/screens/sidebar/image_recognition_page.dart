@@ -9,22 +9,21 @@ import '../../services/local_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:archive/archive.dart';
 import '../../services/app_state.dart';
-import '../../services/macro_service.dart';
+
 import '../../services/screen_monitor_service.dart';
 import '../../services/vision_service.dart';
 import '../../services/image_import_service.dart';
 import '../../services/vision_plugin.dart';
 import '../../services/vision_plugin_manager.dart';
-import '../../services/platform/windows_input.dart';
 import '../../services/app_paths.dart';
-import '../../widgets/app_slider.dart';
 import '../../widgets/debounced_text_box.dart';
 import '../../widgets/click_settings_panel.dart';
 import '../../models/click_settings.dart';
 import '../../services/screen_overlay_service.dart';
 import '../../services/key_alias_service.dart';
-import '../../models/macro_model.dart';
-import '../macro/macro_page.dart';
+import '../../models/execution_config.dart';
+import '../../models/script_model.dart';
+import 'automation_page.dart';
 
 const _cocoClasses = <MapEntry<String, String>>[
   MapEntry('人物', 'person'),
@@ -137,10 +136,6 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
 
   final String _ocrLanguage = 'zh-Hans-CN';
 
-  bool _tesseractInstalled = false;
-  bool _pythonInstalled = false;
-  bool _checkingTools = true;
-  final bool _installingTool = false;
   bool _initialized = false;
 
   final List<_TriggerEntry> _triggers = [];
@@ -322,23 +317,6 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
     }
 
     if (mounted) setState(() {});
-    if (mounted && Platform.isWindows) _checkOcrTools();
-  }
-
-  Future<void> _checkOcrTools() async {
-    setState(() => _checkingTools = true);
-    try {
-      final results = await _platformChannel.invokeMethod<Map>('checkOcrTools');
-      if (results != null && mounted) {
-        setState(() {
-          _tesseractInstalled = results['tesseract'] == true;
-          _pythonInstalled = results['python'] == true;
-          _checkingTools = false;
-        });
-      }
-    } on PlatformException {
-      if (mounted) setState(() => _checkingTools = false);
-    }
   }
 
 
@@ -799,10 +777,9 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
       case _TriggerActionType.runMacro:
         if (trigger.macroId.isNotEmpty) {
           final state = context.read<AppState>();
-          final macro = state.macros.where((m) => m.id == trigger.macroId).firstOrNull;
-          if (macro != null) {
-            final macroService = MacroService(WindowsInput());
-            macroService.playMacro(macro);
+          final automation = state.automations.where((m) => m.id == trigger.macroId).firstOrNull;
+          if (automation != null) {
+            state.runAutomation(automation);
           }
         }
         break;
@@ -851,7 +828,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
         content: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
           const SizedBox(width: 32, height: 32, child: ProgressRing()),
           const SizedBox(height: 16),
-          Text('正在初始化图像识别...', style: TextStyle(fontSize: 14, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF6A6A7A))),
+          Text('正在初始化图像识别...', style: TextStyle(fontSize: 14, color: FluentTheme.of(context).resources.textFillColorSecondary)),
         ])),
       );
     }
@@ -888,7 +865,6 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
   }
 
   Widget _tabChip(String label, bool selected, VoidCallback onTap) {
-    final isDark = FluentTheme.of(context).brightness == Brightness.dark;
     final accent = FluentTheme.of(context).accentColor;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -900,11 +876,11 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
           decoration: BoxDecoration(
             color: selected ? accent.withValues(alpha: 0.15) : Colors.transparent,
             borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: selected ? accent : (isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8))),
+            border: Border.all(color: selected ? accent : (FluentTheme.of(context).resources.controlStrokeColorDefault)),
           ),
           child: Text(label, style: TextStyle(
             fontSize: 13, fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-            color: selected ? accent : (isDark ? const Color(0xFFC0C0D8) : const Color(0xFF5A5A70)),
+            color: selected ? accent : (FluentTheme.of(context).resources.textFillColorSecondary),
           )),
         ),
       ),
@@ -913,20 +889,20 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
 
 
   List<Widget> _buildTriggers(bool isDark, AppState state) {
-    final cardBg = isDark ? const Color(0xFF252540).withValues(alpha: 0.5) : const Color(0xFFF0F0FA).withValues(alpha: 0.5);
+    final cardBg = FluentTheme.of(context).resources.cardBackgroundFillColorDefault;
     final ocrPlugins = _vision.getPluginsFor(VisionCapability.ocr);
     final enabledCount = _triggers.where((t) => t.enabled).length;
     final totalHits = _triggerHitCount.values.fold<int>(0, (a, b) => a + b);
-    final stoppedColor = isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A);
+    final stoppedColor = FluentTheme.of(context).resources.textFillColorSecondary;
     return [
       Row(children: [
-        Expanded(child: _statTile('${_triggers.length}', '条件', state.accentColor, FluentIcons.process_meta_task, isDark)),
+        Expanded(child: _statTile('${_triggers.length}', '条件', state.accentColor, FluentIcons.process_meta_task)),
         const SizedBox(width: 8),
-        Expanded(child: _statTile('$enabledCount', '已启用', const Color(0xFF00A050), FluentIcons.checkbox_composite, isDark)),
+        Expanded(child: _statTile('$enabledCount', '已启用', FluentTheme.of(context).resources.systemFillColorSuccess, FluentIcons.checkbox_composite)),
         const SizedBox(width: 8),
-        Expanded(child: _statTile(_triggerRunning ? '运行中' : '已停止', '监控状态', _triggerRunning ? const Color(0xFF00E676) : stoppedColor, _triggerRunning ? FluentIcons.play : FluentIcons.stop, isDark)),
+        Expanded(child: _statTile(_triggerRunning ? '运行中' : '已停止', '监控状态', _triggerRunning ? FluentTheme.of(context).resources.systemFillColorSuccess : stoppedColor, _triggerRunning ? FluentIcons.play : FluentIcons.stop)),
         const SizedBox(width: 8),
-        Expanded(child: _statTile('$totalHits', '命中次数', const Color(0xFFFF8C00), FluentIcons.diagnostic, isDark)),
+        Expanded(child: _statTile('$totalHits', '命中次数', FluentTheme.of(context).resources.textFillColorSecondary, FluentIcons.diagnostic)),
       ]),
       const SizedBox(height: 12),
       Container(
@@ -934,7 +910,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
         decoration: BoxDecoration(
           color: cardBg,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)),
+          border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
@@ -944,7 +920,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
             const Spacer(),
             if (_triggerRunning)
               FilledButton(
-                style: ButtonStyle(backgroundColor: WidgetStateProperty.all(Colors.red)),
+                style: ButtonStyle(backgroundColor: WidgetStateProperty.all(FluentTheme.of(context).resources.systemFillColorCritical)),
                 onPressed: () { setState(() { _triggerRunning = false; _stopTriggerChecker(); }); },
                 child: const Row(mainAxisSize: MainAxisSize.min, children: [
                   Icon(FluentIcons.stop, size: 12),
@@ -966,38 +942,38 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
               ),
             if (_triggerRunning) ...[
               const SizedBox(width: 8),
-              Container(width: 8, height: 8, decoration: BoxDecoration(color: const Color(0xFF00E676), borderRadius: BorderRadius.circular(4))),
+              Container(width: 8, height: 8, decoration: BoxDecoration(color: FluentTheme.of(context).resources.systemFillColorSuccess, borderRadius: BorderRadius.circular(4))),
               const SizedBox(width: 4),
-              const Text('检测中', style: TextStyle(fontSize: 11, color: Color(0xFF00E676))),
+              Text('检测中', style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.systemFillColorSuccess)),
             ],
           ]),
           const SizedBox(height: 10),
-          Container(height: 1, color: isDark ? const Color(0xFF303050) : const Color(0xFFE0E0EA)),
+          Container(height: 1, color: FluentTheme.of(context).resources.dividerStrokeColorDefault),
           const SizedBox(height: 8),
           Row(children: [
-            Icon(FluentIcons.speed_high, size: 12, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A)),
+            Icon(FluentIcons.speed_high, size: 12, color: FluentTheme.of(context).resources.textFillColorSecondary),
             const SizedBox(width: 12),
             Expanded(child: Wrap(spacing: 4, runSpacing: 4, alignment: WrapAlignment.end, children: ocrPlugins.map((p) => Padding(
               padding: const EdgeInsets.only(left: 4),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: p.isAvailable ? const Color(0xFF00E676).withValues(alpha: 0.12) : Colors.grey.withValues(alpha: 0.12),
+                  color: p.isAvailable ? FluentTheme.of(context).resources.systemFillColorSuccess.withValues(alpha: 0.12) : FluentTheme.of(context).resources.textFillColorTertiary.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: p.isAvailable ? const Color(0xFF00E676).withValues(alpha: 0.3) : Colors.grey.withValues(alpha: 0.3)),
+                  border: Border.all(color: p.isAvailable ? FluentTheme.of(context).resources.systemFillColorSuccess.withValues(alpha: 0.3) : FluentTheme.of(context).resources.textFillColorTertiary.withValues(alpha: 0.3)),
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Icon(p.info.isBuiltin ? FluentIcons.puzzle : FluentIcons.download, size: 10,
-                    color: p.isAvailable ? const Color(0xFF00E676) : Colors.grey),
+                    color: p.isAvailable ? FluentTheme.of(context).resources.systemFillColorSuccess : FluentTheme.of(context).resources.textFillColorTertiary),
                   const SizedBox(width: 3),
                   Text(p.info.name, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600,
-                    color: p.isAvailable ? const Color(0xFF00E676) : Colors.grey)),
+                    color: p.isAvailable ? FluentTheme.of(context).resources.systemFillColorSuccess : FluentTheme.of(context).resources.textFillColorTertiary)),
                 ]),
               ),
             )).toList())),
           ]),
           const SizedBox(height: 10),
-          Container(height: 1, color: isDark ? const Color(0xFF303050) : const Color(0xFFE0E0EA)),
+          Container(height: 1, color: FluentTheme.of(context).resources.dividerStrokeColorDefault),
           const SizedBox(height: 10),
           Row(children: [
             Expanded(child: Button(onPressed: () => _addTrigger(isDark, state), child: const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -1060,13 +1036,13 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
   }
 
   Widget _triggerCard(_TriggerEntry t, bool isDark, AppState state) {
-    final cardBg = isDark ? const Color(0xFF252540).withValues(alpha: 0.5) : const Color(0xFFF0F0FA).withValues(alpha: 0.5);
-    final condColor = _conditionColor(t.conditionType);
+    final cardBg = FluentTheme.of(context).resources.cardBackgroundFillColorDefault;
+    final condColor = FluentTheme.of(context).accentColor;
     final condIcon = _conditionIcon(t.conditionType);
     final isHighlighted = _highlightedTriggerId == t.id;
     final hits = _triggerHitCount[t.id] ?? 0;
     final lastHit = _triggerLastHit[t.id];
-    final muted = isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A);
+    final muted = FluentTheme.of(context).resources.textFillColorSecondary;
     return MouseRegion(
       onEnter: (_) => _highlightTriggerRegion(t),
       onExit: (_) => _clearHighlight(),
@@ -1076,7 +1052,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
           decoration: BoxDecoration(
             color: isHighlighted ? condColor.withValues(alpha: 0.08) : cardBg,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: isHighlighted ? condColor : (isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)), width: isHighlighted ? 1.5 : 1),
+            border: Border.all(color: isHighlighted ? condColor : (FluentTheme.of(context).resources.cardStrokeColorDefault), width: isHighlighted ? 1.5 : 1),
           ),
           child: IntrinsicHeight(
             child: Row(
@@ -1113,7 +1089,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
                             height: 7,
                             margin: const EdgeInsets.only(right: 6),
                             decoration: BoxDecoration(
-                              color: t.enabled && _triggerRunning && hits > 0 ? const Color(0xFF00E676) : (isDark ? const Color(0xFF505070) : const Color(0xFFC0C0CC)),
+                              color: t.enabled && _triggerRunning && hits > 0 ? FluentTheme.of(context).resources.systemFillColorSuccess : (FluentTheme.of(context).resources.textFillColorDisabled),
                               borderRadius: BorderRadius.circular(4),
                             ),
                           ),
@@ -1163,7 +1139,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
                             }
                           }),
                           const SizedBox(width: 2),
-                          IconButton(icon: Icon(FluentIcons.delete, size: 12, color: Colors.red.withValues(alpha: 0.7)), onPressed: () {
+                          IconButton(icon: Icon(FluentIcons.delete, size: 12, color: FluentTheme.of(context).resources.systemFillColorCritical.withValues(alpha: 0.7)), onPressed: () {
                             setState(() {
                               _triggers.remove(t);
                               _triggerHitCount.remove(t.id);
@@ -1184,7 +1160,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
                             Text(t.conditionType.label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: condColor)),
                             const SizedBox(height: 3),
                             if (t.conditionType == _TriggerConditionType.elementMatch)
-                              Text(_elementSummary(t), style: const TextStyle(fontSize: 11, color: Color(0xFF7C4DFF)), maxLines: 2, overflow: TextOverflow.ellipsis)
+                              Text(_elementSummary(t), style: TextStyle(fontSize: 11, color: FluentTheme.of(context).accentColor), maxLines: 2, overflow: TextOverflow.ellipsis)
                             else
                               Text('区域 ${t.x}, ${t.y}  ${t.w}x${t.h}', style: TextStyle(fontSize: 11, color: muted)),
                             if (t.conditionType == _TriggerConditionType.imageMatch) ...[
@@ -1207,7 +1183,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
                                 Container(width: 13, height: 13, decoration: BoxDecoration(
                                   color: t.targetColor,
                                   borderRadius: BorderRadius.circular(3),
-                                  border: Border.all(color: isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8)),
+                                  border: Border.all(color: FluentTheme.of(context).resources.controlStrokeColorDefault),
                                 )),
                               ]),
                             ],
@@ -1225,26 +1201,24 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
                           const SizedBox(width: 4),
                           Text('检查间隔', style: TextStyle(fontSize: 11, color: muted)),
                           const SizedBox(width: 6),
-                          Expanded(child: AppSlider(
-                            value: t.intervalMs.toDouble(),
-                            min: 100, max: 5000, divisions: 49,
-                            label: '${t.intervalMs}ms',
-                            onChanged: (v) => setState(() => t.intervalMs = v.round()),
-                            onChangeEnd: (v) {
-                              setState(() => t.intervalMs = v.round());
+                          SizedBox(width: 80, child: DebouncedTextBox(
+                            value: t.intervalMs,
+                            min: 100, max: 5000,
+                            onChanged: (v) {
+                              setState(() => t.intervalMs = v);
                               _saveTriggers();
                               if (_triggerRunning) _startTriggerChecker();
                             },
                           )),
                           const SizedBox(width: 6),
-                          Text('${t.intervalMs}ms', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+                          Text('ms', style: TextStyle(fontSize: 11, color: muted)),
                         ]),
                         if (_triggerRunning && _triggerStatus.containsKey(t.id)) ...[
                           const SizedBox(height: 6),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(
-                              color: (isDark ? const Color(0xFF1A1A30) : const Color(0xFFF5F5FA)),
+                              color: (FluentTheme.of(context).resources.solidBackgroundFillColorSecondary),
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Row(children: [
@@ -1266,20 +1240,21 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
     );
   }
 
-  Widget _statTile(String value, String label, Color color, IconData icon, bool isDark) {
+  Widget _statTile(String value, String label, Color tone, IconData icon) {
+    final res = FluentTheme.of(context).resources;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
+        color: res.cardBackgroundFillColorDefault,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withValues(alpha: 0.22)),
+        border: Border.all(color: res.cardStrokeColorDefault),
       ),
       child: Row(children: [
-        Icon(icon, size: 16, color: color),
+        Icon(icon, size: 16, color: tone),
         const SizedBox(width: 8),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: color), maxLines: 1, overflow: TextOverflow.ellipsis),
-          Text(label, style: TextStyle(fontSize: 10, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+          Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: res.textFillColorPrimary), maxLines: 1, overflow: TextOverflow.ellipsis),
+          Text(label, style: TextStyle(fontSize: 10, color: res.textFillColorTertiary)),
         ])),
       ]),
     );
@@ -1330,8 +1305,8 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
       case _TriggerActionType.keyPress:
         return t.actionKey.isNotEmpty ? '按键 ${t.actionKey}' : '未设置按键';
       case _TriggerActionType.runMacro:
-        final macro = context.read<AppState>().macros.where((m) => m.id == t.macroId).firstOrNull;
-        return macro != null ? '宏 ${macro.name}' : '宏未找到';
+        final automation = context.read<AppState>().automations.where((m) => m.id == t.macroId).firstOrNull;
+        return automation != null ? '自动化 ${automation.name}' : '自动化未找到';
       case _TriggerActionType.startClicker:
         return '启动连点';
       case _TriggerActionType.stopClicker:
@@ -1349,18 +1324,6 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
     return parts.isEmpty ? '未设置' : parts.join(' ');
   }
 
-  Color _conditionColor(_TriggerConditionType type) {
-    switch (type) {
-      case _TriggerConditionType.colorMatch: return const Color(0xFF00BCD4);
-      case _TriggerConditionType.colorChange: return const Color(0xFFFFB300);
-      case _TriggerConditionType.colorDisappear: return const Color(0xFFE040FB);
-      case _TriggerConditionType.imageMatch: return const Color(0xFF00E676);
-      case _TriggerConditionType.textMatch: return const Color(0xFF448AFF);
-      case _TriggerConditionType.objectDetect: return const Color(0xFFFF5252);
-      case _TriggerConditionType.elementMatch: return const Color(0xFF7C4DFF);
-    }
-  }
-
   IconData _conditionIcon(_TriggerConditionType type) {
     switch (type) {
       case _TriggerConditionType.colorMatch: return FluentIcons.color;
@@ -1371,62 +1334,6 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
       case _TriggerConditionType.objectDetect: return FluentIcons.machine_learning;
       case _TriggerConditionType.elementMatch: return FluentIcons.focus;
     }
-  }
-
-  Widget _buildEngineSelector(VisionCapability capability, String? selectedId, ValueChanged<String?> onChanged) {
-    final plugins = _vision.getPluginsFor(capability);
-    if (plugins.isEmpty) {
-      return const Text('无可用引擎', style: TextStyle(fontSize: 12, color: Colors.grey));
-    }
-    if (plugins.length == 1) {
-      final p = plugins.first;
-      return Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: const Color(0xFF00BCD4).withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(p.info.isBuiltin ? FluentIcons.puzzle : FluentIcons.download, size: 12, color: const Color(0xFF00BCD4)),
-            const SizedBox(width: 4),
-            Text(p.info.name, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF00BCD4))),
-          ]),
-        ),
-      ]);
-    }
-    return ComboBox<String>(
-      items: plugins.map((p) => ComboBoxItem<String>(
-        value: p.info.id,
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(p.info.isBuiltin ? FluentIcons.puzzle : FluentIcons.download, size: 12),
-          const SizedBox(width: 4),
-          Text(p.info.name),
-          if (!p.isAvailable) ...[
-            const SizedBox(width: 4),
-            const Text('(不可用)', style: TextStyle(fontSize: 10, color: Colors.grey)),
-          ],
-        ]),
-      )).toList(),
-      value: selectedId ?? plugins.first.info.id,
-      onChanged: onChanged,
-    );
-  }
-
-  Widget _overlayHint(String text) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFD32F2F).withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: const Color(0xFFD32F2F).withValues(alpha: 0.3)),
-      ),
-      child: Row(children: [
-        const Icon(FluentIcons.info, size: 14, color: Color(0xFFD32F2F)),
-        const SizedBox(width: 8),
-        Expanded(child: Text('$text，按 ESC 取消', style: const TextStyle(fontSize: 13, color: Color(0xFFD32F2F)))),
-      ]),
-    );
   }
 
   void _addTrigger(bool isDark, AppState state) async {
@@ -1559,7 +1466,6 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
   double _downloadProgress = 0;
   String _downloadSize = '';
   String _errorMsg = '';
-  String _currentSource = 'GitHub';
 
   bool _onnxExists = false;
   bool _modelExists = false;
@@ -1607,8 +1513,6 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
     return '$exeDir\\data\\plugins\\ai_tracker';
   }
 
-  bool _dllDeployed = false;
-
   Future<void> _checkDependencies() async {
     if (!mounted) return;
     setState(() => _checking = true);
@@ -1617,7 +1521,7 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
 
     _onnxExists = await File('$dir\\onnxruntime.dll').exists();
     _modelExists = await File('$dir\\models\\yolo11n.onnx').exists();
-    _dllDeployed = await _deployNativePlugin();
+    await _deployNativePlugin();
 
     final bundled = await _getBundledDir();
     _bundledOrt = await File('$bundled\\onnxruntime.dll').exists();
@@ -1816,7 +1720,6 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
       final url = prefix.isEmpty ? githubUrl : '$prefix$githubUrl';
 
       setState(() {
-        _currentSource = mirror;
         _downloadStatus = '$label [源: $mirror]';
       });
 
@@ -1957,15 +1860,6 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
     if (mounted) setState(() => _downloading = false);
   }
 
-  static const _pipMirrors = <String, String>{
-    '默认源': '',
-    '清华源': 'https://pypi.tuna.tsinghua.edu.cn/simple',
-    '阿里源': 'https://mirrors.aliyun.com/pypi/simple/',
-    '腾讯源': 'https://mirrors.cloud.tencent.com/pypi/simple',
-  };
-
-  final String _selectedPipMirror = '清华源';
-
 
   Future<void> _downloadAll() async {
     if (!_onnxExists) await _downloadOnnxRuntime();
@@ -1998,7 +1892,6 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
       }
       _onnxExists = false;
       _modelExists = false;
-      _dllDeployed = false;
 
       if (Platform.isWindows) {
       }
@@ -2028,7 +1921,7 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
       else ...[
         _buildSection('下载源', isDark, [
           Row(children: [
-            Text('当前源: ', style: TextStyle(fontSize: 12, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+            Text('当前源: ', style: TextStyle(fontSize: 12, color: FluentTheme.of(context).resources.textFillColorSecondary)),
             ..._mirrors.keys.map((name) {
               final isSelected = _selectedMirror == name;
               final bgColor = isSelected
@@ -2036,7 +1929,7 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
                 : Colors.transparent;
               final textColor = isSelected
                 ? accent
-                : (isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A));
+                : (FluentTheme.of(context).resources.textFillColorSecondary);
               return Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: Button(
@@ -2059,7 +1952,7 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
             _selectedMirror == 'GitHub'
               ? '直连 GitHub，海外网络推荐'
               : '通过国内镜像加速，国内网络推荐',
-            style: TextStyle(fontSize: 10, color: isDark ? const Color(0xFF707090) : const Color(0xFFA0A0B0)),
+            style: TextStyle(fontSize: 10, color: FluentTheme.of(context).resources.textFillColorTertiary),
           ),
         ]),
 
@@ -2143,14 +2036,14 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
         if (_downloading || _downloadStatus.isNotEmpty) ...[
           const SizedBox(height: 16),
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_downloadStatus, style: TextStyle(fontSize: 12, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+            Text(_downloadStatus, style: TextStyle(fontSize: 12, color: FluentTheme.of(context).resources.textFillColorSecondary)),
             if (_downloading) ...[
               const SizedBox(height: 6),
               ProgressBar(value: _downloadProgress * 100),
               if (_downloadSize.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text(_downloadSize, style: TextStyle(fontSize: 10, color: isDark ? const Color(0xFF707090) : const Color(0xFFA0A0B0))),
+                  child: Text(_downloadSize, style: TextStyle(fontSize: 10, color: FluentTheme.of(context).resources.textFillColorTertiary)),
                 ),
             ],
             if (_errorMsg.isNotEmpty) ...[
@@ -2159,11 +2052,11 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: const Color(0x14FF0000),
+                  color: FluentTheme.of(context).resources.systemFillColorCritical.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: const Color(0x4DFF0000)),
+                  border: Border.all(color: FluentTheme.of(context).resources.systemFillColorCritical.withValues(alpha: 0.3)),
                 ),
-                child: Text(_errorMsg, style: const TextStyle(fontSize: 11, color: Color(0xFFFF0000))),
+                child: Text(_errorMsg, style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.systemFillColorCritical)),
               ),
             ],
           ]),
@@ -2186,10 +2079,10 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
             style: const ButtonStyle(
               padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 10, vertical: 4)),
             ),
-            child: const Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(FluentIcons.delete, size: 10, color: Color(0xFFFF0000)),
-              SizedBox(width: 4),
-              Text('卸载', style: TextStyle(fontSize: 11, color: Color(0xFFFF0000))),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(FluentIcons.delete, size: 10, color: FluentTheme.of(context).resources.systemFillColorCritical),
+              const SizedBox(width: 4),
+              Text('卸载', style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.systemFillColorCritical)),
             ]),
           ),
         ]),
@@ -2210,8 +2103,8 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
     required Color accent,
   }) {
     final selected = _ocrEngine == id;
-    final cardBg = isDark ? const Color(0x80252540) : const Color(0x80F0F0FA);
-    final dimColor = isDark ? const Color(0xFF606080) : const Color(0xFFB0B0C0);
+    final cardBg = FluentTheme.of(context).resources.cardBackgroundFillColorDefault;
+    final dimColor = FluentTheme.of(context).resources.textFillColorDisabled;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -2225,7 +2118,7 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
               color: cardBg,
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
-                color: selected ? accent : (isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)),
+                color: selected ? accent : (FluentTheme.of(context).resources.cardStrokeColorDefault),
                 width: selected ? 1.5 : 1,
               ),
             ),
@@ -2240,7 +2133,7 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
                 Text(name, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13,
                   color: available ? null : dimColor)),
                 const SizedBox(height: 2),
-                Text(desc, style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+                Text(desc, style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.textFillColorSecondary)),
               ])),
               if (!available)
                 Text('不可用', style: TextStyle(fontSize: 10, color: dimColor)),
@@ -2279,7 +2172,7 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
         )),
         const SizedBox(width: 8),
         Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
-          color: isDark ? const Color(0xFFC0C0E8) : const Color(0xFF5A5A80))),
+          color: FluentTheme.of(context).resources.textFillColorPrimary)),
       ])),
       ...children,
       const SizedBox(height: 12),
@@ -2296,8 +2189,8 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
     required VoidCallback? onInstall,
     String? installedLabel,
   }) {
-    final cardBg = isDark ? const Color(0x80252540) : const Color(0x80F0F0FA);
-    final activeColor = installed ? accent : (isDark ? const Color(0xFF606080) : const Color(0xFFB0B0C0));
+    final cardBg = FluentTheme.of(context).resources.cardBackgroundFillColorDefault;
+    final activeColor = installed ? accent : (FluentTheme.of(context).resources.textFillColorDisabled);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -2306,7 +2199,7 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
         decoration: BoxDecoration(
           color: cardBg,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)),
+          border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault),
         ),
         child: Row(children: [
           Container(
@@ -2321,23 +2214,23 @@ class _AdvancedModelsTabState extends State<_AdvancedModelsTab> {
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               Text(name, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13,
-                color: installed ? null : (isDark ? const Color(0xFF606080) : const Color(0xFFB0B0C0)))),
+                color: installed ? null : (FluentTheme.of(context).resources.textFillColorDisabled))),
               const SizedBox(width: 6),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                 decoration: BoxDecoration(
                   color: installed
-                    ? const Color(0x1F00E676)
-                    : const Color(0x1FFF9800),
+                    ? FluentTheme.of(context).resources.systemFillColorSuccess.withValues(alpha: 0.12)
+                    : FluentTheme.of(context).resources.systemFillColorCaution.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(3),
                 ),
                 child: Text(installedLabel ?? (installed ? '已安装' : '未安装'),
                   style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600,
-                    color: installed ? const Color(0xFF00E676) : const Color(0xFFFF9800))),
+                    color: installed ? FluentTheme.of(context).resources.systemFillColorSuccess : FluentTheme.of(context).resources.systemFillColorCaution)),
               ),
             ]),
             const SizedBox(height: 2),
-            Text(desc, style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+            Text(desc, style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.textFillColorSecondary)),
           ])),
           if (!installed)
             Button(
@@ -2444,7 +2337,7 @@ class _ElementInspectorTabState extends State<_ElementInspectorTab> {
   @override
   Widget build(BuildContext context) {
     final isDark = FluentTheme.of(context).brightness == Brightness.dark;
-    final muted = isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A);
+    final muted = FluentTheme.of(context).resources.textFillColorSecondary;
     final list = _filtered;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
@@ -2476,14 +2369,14 @@ class _ElementInspectorTabState extends State<_ElementInspectorTab> {
           width: double.infinity,
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
-            color: const Color(0x1FFF5252),
+            color: FluentTheme.of(context).resources.systemFillColorCritical.withValues(alpha: 0.12),
             borderRadius: BorderRadius.circular(4),
-            border: Border.all(color: const Color(0x4DFF5252)),
+            border: Border.all(color: FluentTheme.of(context).resources.systemFillColorCritical.withValues(alpha: 0.3)),
           ),
           child: Row(children: [
-            const Icon(FluentIcons.info, size: 12, color: Color(0xFFFF5252)),
+            Icon(FluentIcons.info, size: 12, color: FluentTheme.of(context).resources.systemFillColorCritical),
             const SizedBox(width: 6),
-            Expanded(child: Text(_error, style: const TextStyle(fontSize: 11, color: Color(0xFFFF5252)))),
+            Expanded(child: Text(_error, style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.systemFillColorCritical))),
           ]),
         ),
       ],
@@ -2499,9 +2392,9 @@ class _ElementInspectorTabState extends State<_ElementInspectorTab> {
   Widget _buildTree(bool isDark, Color muted, List<UiElement> list) {
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF252540).withValues(alpha: 0.5) : const Color(0xFFF0F0FA).withValues(alpha: 0.5),
+        color: FluentTheme.of(context).resources.cardBackgroundFillColorDefault,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: isDark ? const Color(0xFF3A3A55) : const Color(0xFFE0E0E8)),
+        border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
@@ -2530,7 +2423,7 @@ class _ElementInspectorTabState extends State<_ElementInspectorTab> {
     return Padding(
       padding: EdgeInsets.only(left: 4.0 + el.depth * 10.0, top: 2, bottom: 2),
       child: Row(children: [
-        Icon(FluentIcons.focus, size: 11, color: const Color(0xFF7C4DFF).withValues(alpha: 0.7)),
+        Icon(FluentIcons.focus, size: 11, color: FluentTheme.of(context).accentColor.withValues(alpha: 0.7)),
         const SizedBox(width: 4),
         Expanded(child: Text(label.isEmpty ? '(无名)' : label,
           style: const TextStyle(fontSize: 11), overflow: TextOverflow.ellipsis)),
@@ -2546,9 +2439,9 @@ class _ElementInspectorTabState extends State<_ElementInspectorTab> {
     final mark = _mark;
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF252540).withValues(alpha: 0.5) : const Color(0xFFF0F0FA).withValues(alpha: 0.5),
+        color: FluentTheme.of(context).resources.cardBackgroundFillColorDefault,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: isDark ? const Color(0xFF3A3A55) : const Color(0xFFE0E0E8)),
+        border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
@@ -2582,7 +2475,7 @@ class _ElementInspectorTabState extends State<_ElementInspectorTab> {
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
             child: Text('已保存: $_savedInfo',
-              style: const TextStyle(fontSize: 10, color: Color(0xFF00E676)),
+              style: TextStyle(fontSize: 10, color: FluentTheme.of(context).resources.systemFillColorSuccess),
               overflow: TextOverflow.ellipsis),
           ),
       ]),
@@ -2734,16 +2627,15 @@ class _ImageTestTabState extends State<_ImageTestTab> {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF252538) : Colors.white,
+        color: FluentTheme.of(context).resources.cardBackgroundFillColorDefault,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)),
+        border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault),
       ),
       child: child,
     );
   }
 
   Widget _chip(String label, bool selected, VoidCallback onTap) {
-    final isDark = FluentTheme.of(context).brightness == Brightness.dark;
     final accent = FluentTheme.of(context).accentColor;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -2754,11 +2646,11 @@ class _ImageTestTabState extends State<_ImageTestTab> {
           decoration: BoxDecoration(
             color: selected ? accent.withValues(alpha: 0.15) : Colors.transparent,
             borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: selected ? accent : (isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8))),
+            border: Border.all(color: selected ? accent : (FluentTheme.of(context).resources.controlStrokeColorDefault)),
           ),
           child: Text(label, style: TextStyle(
             fontSize: 12, fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-            color: selected ? accent : (isDark ? const Color(0xFFC0C0D8) : const Color(0xFF5A5A70)),
+            color: selected ? accent : (FluentTheme.of(context).resources.textFillColorSecondary),
           )),
         ),
       ),
@@ -2771,12 +2663,12 @@ class _ImageTestTabState extends State<_ImageTestTab> {
     return SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _card(isDark, Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Icon(FluentIcons.image_pixel, size: 16, color: Color(0xFF7C4DFF)),
+          Icon(FluentIcons.image_pixel, size: 16, color: FluentTheme.of(context).accentColor),
           const SizedBox(width: 8),
           const Text('测试图片', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
           const SizedBox(width: 12),
           if (_template != null) ...[
-            const Icon(FluentIcons.completed, size: 14, color: Color(0xFF00E676)),
+            Icon(FluentIcons.completed, size: 14, color: FluentTheme.of(context).resources.systemFillColorSuccess),
             const SizedBox(width: 4),
             Text('${_template!.width}x${_template!.height}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
             const SizedBox(width: 8),
@@ -2803,18 +2695,28 @@ class _ImageTestTabState extends State<_ImageTestTab> {
           const SizedBox(height: 10),
           Row(children: [
             const SizedBox(width: 56, child: Text('阈值', style: TextStyle(fontSize: 12))),
-            Expanded(child: AppSlider(value: _threshold, min: 0.5, max: 0.99, divisions: 49, label: '${(_threshold * 100).toStringAsFixed(0)}%', onChanged: (v) => setState(() => _threshold = v))),
-            const SizedBox(width: 8),
-            Text('${(_threshold * 100).toStringAsFixed(0)}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            const Spacer(),
+            DebouncedTextBox(
+              value: (_threshold * 100).round(),
+              min: 50, max: 99, width: 70,
+              onChanged: (v) => setState(() => _threshold = v / 100),
+            ),
+            const SizedBox(width: 6),
+            const Text('%', style: TextStyle(fontSize: 12)),
           ]),
         ],
         if (_operation == 2) ...[
           const SizedBox(height: 10),
           Row(children: [
             const SizedBox(width: 56, child: Text('置信度', style: TextStyle(fontSize: 12))),
-            Expanded(child: AppSlider(value: _confidence, min: 0.1, max: 0.95, divisions: 17, label: '${(_confidence * 100).toStringAsFixed(0)}%', onChanged: (v) => setState(() => _confidence = v))),
-            const SizedBox(width: 8),
-            Text('${(_confidence * 100).toStringAsFixed(0)}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            const Spacer(),
+            DebouncedTextBox(
+              value: (_confidence * 100).round(),
+              min: 10, max: 95, width: 70,
+              onChanged: (v) => setState(() => _confidence = v / 100),
+            ),
+            const SizedBox(width: 6),
+            const Text('%', style: TextStyle(fontSize: 12)),
           ]),
         ],
         const SizedBox(height: 10),
@@ -2840,7 +2742,7 @@ class _ImageTestTabState extends State<_ImageTestTab> {
         ]),
         if (_status.isNotEmpty) ...[
           const SizedBox(height: 8),
-          Text(_status, style: TextStyle(fontSize: 12, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+          Text(_status, style: TextStyle(fontSize: 12, color: FluentTheme.of(context).resources.textFillColorSecondary)),
         ],
       ])),
       if (_shot != null) ...[
@@ -2864,11 +2766,11 @@ class _ImageTestTabState extends State<_ImageTestTab> {
                   width: b.width * scale,
                   height: b.height * scale,
                   child: IgnorePointer(child: Container(
-                    decoration: BoxDecoration(border: Border.all(color: const Color(0xFF00E676), width: 1.5)),
+                    decoration: BoxDecoration(border: Border.all(color: FluentTheme.of(context).resources.systemFillColorSuccess, width: 1.5)),
                     child: Align(alignment: Alignment.topLeft, child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-                      color: const Color(0xCC00E676),
-                      child: Text(b.label, style: const TextStyle(fontSize: 9, color: Colors.black)),
+                      color: FluentTheme.of(context).resources.systemFillColorSuccess.withValues(alpha: 0.8),
+                      child: Text(b.label, style: TextStyle(fontSize: 9, color: FluentTheme.of(context).resources.textOnAccentFillColorPrimary)),
                     )),
                   )),
                 ),
@@ -2925,7 +2827,7 @@ extension on _TriggerActionType {
       case _TriggerActionType.keyPress: return '按键';
       case _TriggerActionType.startClicker: return '启动连点';
       case _TriggerActionType.stopClicker: return '停止连点';
-      case _TriggerActionType.runMacro: return '执行宏';
+      case _TriggerActionType.runMacro: return '运行自动化';
       case _TriggerActionType.followClicker: return '目标连点';
     }
   }
@@ -3014,9 +2916,9 @@ class _ImageSourceRowState extends State<_ImageSourceRow> {
         ]),
       ),
       const SizedBox(width: 10),
-      const Icon(FluentIcons.drag_object, size: 12, color: Colors.grey),
+      Icon(FluentIcons.drag_object, size: 12, color: FluentTheme.of(context).resources.textFillColorTertiary),
       const SizedBox(width: 4),
-      const Text('可拖入图片', style: TextStyle(fontSize: 11, color: Colors.grey)),
+      Text('可拖入图片', style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.textFillColorTertiary)),
       if (_busy) ...[
         const SizedBox(width: 10),
         const SizedBox(width: 14, height: 14, child: ProgressRing(strokeWidth: 2)),
@@ -3146,7 +3048,6 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
   String _actionKey = '';
   String _macroId = '';
   int _intervalMs = 500;
-  final String _colorInfo = '';
   String _actionPosInfo = '';
   double _matchThreshold = 0.8;
   String _targetText = '';
@@ -3223,12 +3124,12 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
 
   Widget _dialogSectionTitle(String label) {
     return Row(children: [
-      Expanded(child: Container(height: 1, color: const Color(0xFF7C4DFF).withValues(alpha: 0.25))),
+      Expanded(child: Container(height: 1, color: FluentTheme.of(context).accentColor.withValues(alpha: 0.25))),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF7C4DFF))),
+        child: Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: FluentTheme.of(context).accentColor)),
       ),
-      Expanded(child: Container(height: 1, color: const Color(0xFF7C4DFF).withValues(alpha: 0.25))),
+      Expanded(child: Container(height: 1, color: FluentTheme.of(context).accentColor.withValues(alpha: 0.25))),
     ]);
   }
 
@@ -3267,7 +3168,7 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
           const SizedBox(height: 8),
           Row(children: [
             const Text('监控区域: ', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            Expanded(child: Text('($_x, $_y) ${_w}x$_h', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF00A050)))),
+            Expanded(child: Text('($_x, $_y) ${_w}x$_h', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: FluentTheme.of(context).resources.systemFillColorSuccess))),
             Button(
               onPressed: () async {
                 final sel = await ScreenOverlayService.instance.startAreaSelect();
@@ -3322,7 +3223,7 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
             ),
             if (_templateData != null) ...[
               const SizedBox(width: 12),
-              const Icon(FluentIcons.completed, size: 16, color: Color(0xFF00E676)),
+              Icon(FluentIcons.completed, size: 16, color: FluentTheme.of(context).resources.systemFillColorSuccess),
               const SizedBox(width: 4),
               Text(_templateInfo, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
               const SizedBox(width: 8),
@@ -3338,9 +3239,14 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
           const SizedBox(height: 8),
           Row(children: [
             const Text('匹配阈值: ', style: TextStyle(fontSize: 13)),
-            Expanded(child: AppSlider(value: _matchThreshold, min: 0.5, max: 1.0, divisions: 50, label: '${(_matchThreshold * 100).toStringAsFixed(0)}%', onChanged: (v) => setState(() => _matchThreshold = v))),
-            const SizedBox(width: 8),
-            Text('${(_matchThreshold * 100).toStringAsFixed(0)}%', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            const Spacer(),
+            DebouncedTextBox(
+              value: (_matchThreshold * 100).round(),
+              min: 50, max: 100, width: 70,
+              onChanged: (v) => setState(() => _matchThreshold = v / 100),
+            ),
+            const SizedBox(width: 6),
+            const Text('%', style: TextStyle(fontSize: 13)),
           ]),
         ],
 
@@ -3359,22 +3265,22 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
             onChanged: (v) { if (v != null) setState(() => _textMatchMode = v); },
           ),
           const SizedBox(height: 4),
-          Text(_textMatchMode.hint, style: const TextStyle(fontSize: 11, color: Color(0xFF9090B0))),
+          Text(_textMatchMode.hint, style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.textFillColorSecondary)),
           if (Platform.isWindows) const SizedBox(height: 6),
           if (Platform.isWindows) Container(
             width: double.infinity,
             padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
-              color: const Color(0x1ffff9800),
+              color: FluentTheme.of(context).resources.systemFillColorCaution.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(4),
-              border: Border.all(color: const Color(0x4DFF9800)),
+              border: Border.all(color: FluentTheme.of(context).resources.systemFillColorCaution.withValues(alpha: 0.3)),
             ),
-            child: const Row(children: [
-              Icon(FluentIcons.info, size: 12, color: Color(0xFFFF9800)),
-              SizedBox(width: 4),
+            child: Row(children: [
+              Icon(FluentIcons.info, size: 12, color: FluentTheme.of(context).resources.systemFillColorCaution),
+              const SizedBox(width: 4),
               Expanded(child: Text(
                 'Windows OCR 已就绪，支持中英文识别',
-                style: TextStyle(fontSize: 10, color: Color(0xFF00E676)),
+                style: TextStyle(fontSize: 10, color: FluentTheme.of(context).resources.systemFillColorSuccess),
               )),
             ]),
           ),
@@ -3388,7 +3294,7 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
             Expanded(child: ComboBox<String>(
               value: _targetObjectClass.isEmpty ? '' : _cocoEnToZh(_targetObjectClass),
               items: [
-                ComboBoxItem<String>(value: '', child: Text('所有目标', style: TextStyle(fontSize: 12, color: FluentTheme.of(context).brightness == Brightness.dark ? const Color(0xFF8080A0) : const Color(0xFF8A8AA0)))),
+                ComboBoxItem<String>(value: '', child: Text('所有目标', style: TextStyle(fontSize: 12, color: FluentTheme.of(context).resources.textFillColorTertiary))),
                 ..._cocoClasses.map((e) => ComboBoxItem<String>(value: e.key, child: Text('${e.key} (${e.value})', style: const TextStyle(fontSize: 12)))),
               ],
               onChanged: (v) => setState(() => _targetObjectClass = v == null || v.isEmpty ? '' : _cocoZhToEn(v)),
@@ -3398,9 +3304,14 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
           const SizedBox(height: 8),
           Row(children: [
             const Text('置信度: ', style: TextStyle(fontSize: 13)),
-            Expanded(child: AppSlider(value: _detectConfidence, min: 0.1, max: 0.95, divisions: 17, label: '${(_detectConfidence * 100).toStringAsFixed(0)}%', onChanged: (v) => setState(() => _detectConfidence = v))),
-            const SizedBox(width: 8),
-            Text('${(_detectConfidence * 100).toStringAsFixed(0)}%', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            const Spacer(),
+            DebouncedTextBox(
+              value: (_detectConfidence * 100).round(),
+              min: 10, max: 95, width: 70,
+              onChanged: (v) => setState(() => _detectConfidence = v / 100),
+            ),
+            const SizedBox(width: 6),
+            const Text('%', style: TextStyle(fontSize: 13)),
           ]),
           const SizedBox(height: 4),
           const SizedBox(height: 6),
@@ -3497,9 +3408,9 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
             width: double.infinity,
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: const Color(0xFF00B0FF).withValues(alpha: 0.06),
+              color: FluentTheme.of(context).accentColor.withValues(alpha: 0.06),
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: const Color(0xFF00B0FF).withValues(alpha: 0.25)),
+              border: Border.all(color: FluentTheme.of(context).accentColor.withValues(alpha: 0.25)),
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               ClickSettingsPanel(
@@ -3521,11 +3432,11 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
               ]),
               if (!context.read<AppState>().clickerConfig.autoClickEnabled) ...[
                 const SizedBox(height: 4),
-                const Row(children: [
-                  Icon(FluentIcons.warning, size: 13, color: Color(0xFFFF5252)),
-                  SizedBox(width: 6),
+                Row(children: [
+                  Icon(FluentIcons.warning, size: 13, color: FluentTheme.of(context).resources.systemFillColorCritical),
+                  const SizedBox(width: 6),
                   Expanded(child: Text('自动连点未启用，需先在功能管理中开启',
-                    style: TextStyle(fontSize: 11, color: Color(0xFFFF5252)))),
+                    style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.systemFillColorCritical))),
                 ]),
               ],
             ]),
@@ -3536,41 +3447,41 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
         ] else if (_actionType == _TriggerActionType.runMacro) ...[
           const SizedBox(height: 4),
           Builder(builder: (context) {
-            final macros = context.read<AppState>().macros;
+            final macros = context.read<AppState>().automations;
             return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('选择宏:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              const Text('选择自动化:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
               if (macros.isEmpty)
-                const Text('暂无已保存的宏', style: TextStyle(fontSize: 12, color: Colors.grey))
+                Text('暂无自动化', style: TextStyle(fontSize: 12, color: FluentTheme.of(context).resources.textFillColorTertiary))
               else
                 ComboBox<String>(
                   value: _macroId.isNotEmpty && macros.any((m) => m.id == _macroId) ? _macroId : macros.first.id,
                   items: macros.map((m) => ComboBoxItem<String>(
                     value: m.id,
-                    child: Text('${m.name} (${m.events.length}步)'),
+                    child: Text('${m.name} (${m.commands.length}步)'),
                   )).toList(),
                   onChanged: (v) { if (v != null) setState(() => _macroId = v); },
                 ),
               const SizedBox(height: 6),
               HyperlinkButton(onPressed: () async {
-                final newMacro = MacroModel(
-                  id: DateTime.now().millisecondsSinceEpoch.toString(),
-                  name: '新建宏',
-                  events: [],
-                  repeatCount: 1,
-                );
                 final state = context.read<AppState>();
-                final saved = await showDialog<bool>(context: context, builder: (ctx) => MacroEditorDialog(macro: newMacro, onSave: (updatedMacro) async {
-                  await state.updateMacro(updatedMacro);
-                  if (ctx.mounted) Navigator.pop(ctx, true);
-                }));
-                if (saved == true) {
-                  setState(() => _macroId = newMacro.id);
-                }
+                final result = await showDialog<({String name, List<ScriptCommand> commands, ExecutionConfig config})>(
+                  context: context,
+                  builder: (ctx) => const AutomationEditorDialog(),
+                );
+                if (result == null || result.commands.isEmpty) return;
+                final automation = ScriptModel(
+                  id: DateTime.now().microsecondsSinceEpoch.toString(),
+                  name: result.name,
+                  commands: result.commands,
+                  config: result.config,
+                );
+                await state.addAutomation(automation);
+                if (mounted) setState(() => _macroId = automation.id);
               }, child: const Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(FluentIcons.add, size: 12),
                 SizedBox(width: 4),
-                Text('新建宏', style: TextStyle(fontSize: 12)),
+                Text('新建自动化', style: TextStyle(fontSize: 12)),
               ])),
             ]);
           }),
@@ -3581,9 +3492,10 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
         const SizedBox(height: 10),
         Row(children: [
           const Text('检查间隔: ', style: TextStyle(fontSize: 13)),
-          Expanded(child: AppSlider(value: _intervalMs.toDouble(), min: 100, max: 5000, divisions: 49, label: '${_intervalMs}ms', onChanged: (v) => setState(() => _intervalMs = v.round()))),
-          const SizedBox(width: 8),
-          Text('$_intervalMs ms', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          const Spacer(),
+          DebouncedTextBox(value: _intervalMs, min: 100, max: 5000, width: 90, onChanged: (v) => setState(() => _intervalMs = v)),
+          const SizedBox(width: 6),
+          const Text('ms', style: TextStyle(fontSize: 13)),
         ]),
       ]))),
       actions: [

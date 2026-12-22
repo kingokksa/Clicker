@@ -98,7 +98,7 @@ class _MobileClickerPageState extends State<MobileClickerPage> {
         onPressed: () => _toggleFloatingPanel(context, state),
         icon: Icon(floatingVisible ? Icons.visibility_off : Icons.picture_in_picture_alt),
         label: Text(floatingVisible ? '关闭悬浮窗' : '悬浮窗模式'),
-        backgroundColor: floatingVisible ? Colors.red : accent,
+        backgroundColor: floatingVisible ? Theme.of(context).colorScheme.error : accent,
         foregroundColor: Colors.white,
       ),
     );
@@ -134,7 +134,7 @@ class _MobileClickerPageState extends State<MobileClickerPage> {
       child: FilledButton(
         onPressed: () => state.toggleClicker(),
         style: FilledButton.styleFrom(
-          backgroundColor: isRunning ? Colors.red : (canStart ? accent : Colors.grey),
+          backgroundColor: isRunning ? Theme.of(context).colorScheme.error : (canStart ? accent : Theme.of(context).colorScheme.outline),
           foregroundColor: Colors.white,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           textStyle: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
@@ -154,10 +154,10 @@ class _MobileClickerPageState extends State<MobileClickerPage> {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(children: [
-          const Icon(Icons.error_outline, color: Colors.red, size: 20),
+          Icon(Icons.error_outline, color: Theme.of(context).colorScheme.error, size: 20),
           const SizedBox(width: 10),
-          Expanded(child: Text(error, style: const TextStyle(color: Colors.red, fontSize: 13))),
-          IconButton(icon: const Icon(Icons.close, size: 16, color: Colors.red), onPressed: () => state.clearClickError(), padding: EdgeInsets.zero, constraints: const BoxConstraints()),
+          Expanded(child: Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13))),
+          IconButton(icon: Icon(Icons.close, size: 16, color: Theme.of(context).colorScheme.error), onPressed: () => state.clearClickError(), padding: EdgeInsets.zero, constraints: const BoxConstraints()),
         ]),
       ),
     );
@@ -246,12 +246,12 @@ class _MobileClickerPageState extends State<MobileClickerPage> {
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(icon, size: 16,
-              color: selected ? accent : (isDark ? Colors.grey : Colors.black54)),
+              color: selected ? accent : (isDark ? Theme.of(context).colorScheme.outline : Colors.black54)),
           const SizedBox(width: 4),
           Text(label,
               style: TextStyle(
                   fontSize: 13,
-                  color: selected ? accent : (isDark ? Colors.grey : Colors.black54),
+                  color: selected ? accent : (isDark ? Theme.of(context).colorScheme.outline : Colors.black54),
                   fontWeight: selected ? FontWeight.w600 : FontWeight.normal)),
         ]),
       ),
@@ -266,19 +266,14 @@ class _MobileClickerPageState extends State<MobileClickerPage> {
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           _sectionTitle('长按时长', isDark),
           Row(children: [
-            Expanded(child: Slider(
-              value: config.longPressDurationMs.clamp(100, 5000).toDouble(),
-              min: 100, max: 5000,
-              divisions: 49,
-              activeColor: accent,
+            DebouncedNumberField(
+              label: 'ms',
+              value: config.longPressDurationMs,
+              min: 100,
+              max: 5000,
+              isDark: isDark,
               onChanged: (v) => state.setClickerConfig(
-                  config.copyWith(longPressDurationMs: v.round())),
-            )),
-            SizedBox(
-              width: 70,
-              child: Text('${config.longPressDurationMs} ms',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
-                      color: isDark ? Colors.white70 : Colors.black87)),
+                  config.copyWith(longPressDurationMs: v)),
             ),
           ]),
         ]);
@@ -436,6 +431,22 @@ class _MobileClickerPageState extends State<MobileClickerPage> {
               )),
             ]),
           ],
+          if (config.positionMode == PositionMode.fixed) ...[
+            const SizedBox(height: 4),
+            Row(children: [
+              Expanded(
+                child: Text('不移动光标',
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              ),
+              Switch(
+                value: config.clickWithoutMovingCursor,
+                onChanged: (v) =>
+                    state.setClickerConfig(config.copyWith(clickWithoutMovingCursor: v)),
+              ),
+            ]),
+          ],
         ]),
       ),
     );
@@ -517,13 +528,6 @@ class _MobileClickerPageState extends State<MobileClickerPage> {
           ),
         ),
       ]),
-      Slider(
-        value: config.intervalMs.clamp(10, 5000),
-        min: 10, max: 5000,
-        divisions: 499,
-        activeColor: accent,
-        onChanged: (v) => state.setClickerConfig(config.copyWith(intervalMs: v)),
-      ),
       Wrap(spacing: 6, children: [
         ('50ms', 50.0), ('100ms', 100.0), ('200ms', 200.0), ('500ms', 500.0), ('1秒', 1000.0),
       ].map((p) => _chip(p.$1, config.intervalMs == p.$2, accent, isDark,
@@ -549,7 +553,7 @@ class _MobileClickerPageState extends State<MobileClickerPage> {
                     color: isDark ? Colors.white70 : Colors.black87))),
             Switch(
               value: config.randomOffsetEnabled,
-              activeColor: accent,
+              activeThumbColor: accent,
               onChanged: (v) => state.setClickerConfig(
                   config.copyWith(randomOffsetEnabled: v)),
             ),
@@ -584,14 +588,6 @@ class _MobileClickerPageState extends State<MobileClickerPage> {
                 ),
               )),
             ]),
-            Slider(
-              value: config.randomOffsetMaxPx.clamp(1, 50).toDouble(),
-              min: 1, max: 50,
-              divisions: 49,
-              activeColor: accent,
-              onChanged: (v) => state.setClickerConfig(
-                  config.copyWith(randomOffsetMaxPx: v.round())),
-            ),
           ],
         ]),
       ),
@@ -617,7 +613,7 @@ class _MobileClickerPageState extends State<MobileClickerPage> {
                     color: isDark ? Colors.white70 : Colors.black87))),
             Switch(
               value: enabled,
-              activeColor: accent,
+              activeThumbColor: accent,
               onChanged: (v) => state.setClickerConfig(config.copyWith(
                   randomDelayMinMs: v ? 10 : 0,
                   randomDelayMaxMs: v ? 50 : 0,
@@ -723,7 +719,7 @@ class _MobileClickerPageState extends State<MobileClickerPage> {
         child: Text(label,
             style: TextStyle(
                 fontSize: 13,
-                color: selected ? accent : (isDark ? Colors.grey : Colors.black54),
+                color: selected ? accent : (isDark ? Theme.of(context).colorScheme.outline : Colors.black54),
                 fontWeight: selected ? FontWeight.w600 : FontWeight.normal)),
       ),
     );

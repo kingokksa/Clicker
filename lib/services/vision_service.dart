@@ -65,6 +65,27 @@ class VisionService {
     }
   }
 
+  Future<Uint8List?> frameSignature({
+    required int x,
+    required int y,
+    required int w,
+    required int h,
+    int cols = 16,
+    int rows = 12,
+  }) async {
+    try {
+      final result = await _channel.invokeMethod<dynamic>(
+        'frameSignature',
+        [x, y, w, h, cols, rows],
+      );
+      if (result is Uint8List) return result;
+      if (result is List) return Uint8List.fromList(result.cast<int>());
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   Future<String?> saveScreenshot(int x, int y, int w, int h) async {
     try {
       final dir = await AppPaths.getScreenshotsDir();
@@ -460,6 +481,51 @@ class VisionService {
     return null;
   }
 
+  Future<List<ColorCluster>> findColorClusters({
+    required int regionX,
+    required int regionY,
+    required int regionW,
+    required int regionH,
+    required double hueMin,
+    required double hueMax,
+    int satMin = 110,
+    int valMin = 150,
+    int minArea = 12,
+    int maxArea = 40000,
+    int minWidth = 3,
+    int maxWidth = 400,
+    int maxResults = 8,
+  }) async {
+    if (regionW <= 0 || regionH <= 0) return const [];
+    try {
+      final result = await _channel.invokeMethod<List<dynamic>>('findColorClusters', [
+        regionX, regionY, regionW, regionH,
+        hueMin, hueMax, satMin, valMin,
+        minArea, maxArea, minWidth, maxWidth, maxResults,
+      ]);
+      if (result == null) return const [];
+      final out = <ColorCluster>[];
+      for (final item in result) {
+        if (item is! Map) continue;
+        final m = item.cast<Object?, Object?>();
+        int asInt(Object? v) => v is num ? v.toInt() : 0;
+        double asDouble(Object? v) => v is num ? v.toDouble() : 0;
+        out.add(ColorCluster(
+          x: asInt(m['x']),
+          y: asInt(m['y']),
+          width: asInt(m['width']),
+          height: asInt(m['height']),
+          area: asInt(m['area']),
+          cx: asDouble(m['cx']),
+          cy: asDouble(m['cy']),
+        ));
+      }
+      return out;
+    } on PlatformException {
+      return const [];
+    }
+  }
+
   Future<bool> startVisionClicker({
     required TemplateData template,
     double threshold = 0.85,
@@ -700,6 +766,17 @@ class VisionService {
     }
     return null;
   }
+
+  Future<double> getScreenScale() async {
+    try {
+      final result = await _channel.invokeMethod<Map>('getScreenSize');
+      final scale = result?['dpiScale'];
+      if (scale is num && scale > 0) return scale.toDouble();
+    } on PlatformException {
+      return 1.0;
+    }
+    return 1.0;
+  }
 }
 
 class TemplateData {
@@ -708,6 +785,26 @@ class TemplateData {
   final int height;
 
   const TemplateData({required this.pixels, required this.width, required this.height});
+}
+
+class ColorCluster {
+  final int x;
+  final int y;
+  final int width;
+  final int height;
+  final int area;
+  final double cx;
+  final double cy;
+
+  const ColorCluster({
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    required this.area,
+    required this.cx,
+    required this.cy,
+  });
 }
 
 class MatchResult {

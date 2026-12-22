@@ -85,6 +85,7 @@ class _PositionPickerOverlayState extends State<PositionPickerOverlay> {
                     mousePos: _mousePos,
                     pickedPos: _pickedPos,
                     hasMouse: _hasMouse,
+                    pickedColor: FluentTheme.of(context).resources.systemFillColorSuccess,
                   ),
                 ),
               ),
@@ -136,7 +137,7 @@ class _PositionPickerOverlayState extends State<PositionPickerOverlay> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF00E676),
+                      color: FluentTheme.of(context).resources.systemFillColorSuccess,
                       borderRadius: BorderRadius.circular(8),
                       boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 6)],
                     ),
@@ -158,15 +159,16 @@ class _CrosshairPainter extends CustomPainter {
   final Offset mousePos;
   final Offset? pickedPos;
   final bool hasMouse;
+  final Color pickedColor;
 
-  _CrosshairPainter({required this.mousePos, this.pickedPos, required this.hasMouse});
+  _CrosshairPainter({required this.mousePos, this.pickedPos, required this.hasMouse, required this.pickedColor});
 
   @override
   void paint(Canvas canvas, Size size) {
     if (!hasMouse) return;
 
     final paint = Paint()..color = const Color(0xFF6C63FF)..strokeWidth = 1.5..style = PaintingStyle.stroke;
-    final pickedPaint = Paint()..color = const Color(0xFF00E676)..strokeWidth = 2.5..style = PaintingStyle.stroke;
+    final pickedPaint = Paint()..color = pickedColor..strokeWidth = 2.5..style = PaintingStyle.stroke;
 
     if (pickedPos != null) {
       canvas.drawLine(Offset(pickedPos!.dx, 0), Offset(pickedPos!.dx, size.height), pickedPaint);

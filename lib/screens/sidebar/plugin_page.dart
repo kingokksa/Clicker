@@ -59,7 +59,7 @@ class _PluginPageState extends State<PluginPage> {
           const Text('插件中心', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const Spacer(),
           Text('${pm.activePlugins.length} 运行中 · ${pm.installedPlugins.length} / ${allPlugins.length} 已安装',
-            style: TextStyle(fontSize: 12, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+            style: TextStyle(fontSize: 12, color: FluentTheme.of(context).resources.textFillColorSecondary)),
         ]),
         const SizedBox(height: 16),
 
@@ -135,9 +135,9 @@ class _PluginPageState extends State<PluginPage> {
         Center(child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 40),
           child: Column(children: [
-            Icon(FluentIcons.puzzle, size: 48, color: isDark ? const Color(0xFF404060) : const Color(0xFFC0C0D0)),
+            Icon(FluentIcons.puzzle, size: 48, color: FluentTheme.of(context).resources.controlStrokeColorDefault),
             const SizedBox(height: 12),
-            Text('还没有安装插件', style: TextStyle(fontSize: 14, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+            Text('还没有安装插件', style: TextStyle(fontSize: 14, color: FluentTheme.of(context).resources.textFillColorSecondary)),
           ]),
         )),
     ];
@@ -155,7 +155,7 @@ class _PluginPageState extends State<PluginPage> {
           child: Column(children: [
             const ProgressRing(),
             const SizedBox(height: 12),
-            Text('正在获取插件列表...', style: TextStyle(fontSize: 13, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+            Text('正在获取插件列表...', style: TextStyle(fontSize: 13, color: FluentTheme.of(context).resources.textFillColorSecondary)),
           ]),
         )),
       ];
@@ -166,11 +166,11 @@ class _PluginPageState extends State<PluginPage> {
         Center(child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 40),
           child: Column(children: [
-            Icon(FluentIcons.warning, size: 48, color: Colors.orange),
+            Icon(FluentIcons.warning, size: 48, color: FluentTheme.of(context).resources.systemFillColorCaution),
             const SizedBox(height: 12),
-            Text('无法连接到插件商店', style: TextStyle(fontSize: 14, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+            Text('无法连接到插件商店', style: TextStyle(fontSize: 14, color: FluentTheme.of(context).resources.textFillColorSecondary)),
             const SizedBox(height: 6),
-            Text(store.error!, style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF707090) : const Color(0xFFA0A0B0))),
+            Text(store.error!, style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.textFillColorTertiary)),
             const SizedBox(height: 12),
             FilledButton(
               onPressed: () => store.fetchIndex(),
@@ -185,7 +185,7 @@ class _PluginPageState extends State<PluginPage> {
       return [
         Center(child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 40),
-          child: Text('暂无可用插件', style: TextStyle(fontSize: 14, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+          child: Text('暂无可用插件', style: TextStyle(fontSize: 14, color: FluentTheme.of(context).resources.textFillColorSecondary)),
         )),
       ];
     }
@@ -204,16 +204,16 @@ class _PluginPageState extends State<PluginPage> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF20203A).withValues(alpha: 0.6) : const Color(0xFFEAEAF5).withValues(alpha: 0.6),
+        color: FluentTheme.of(context).resources.cardBackgroundFillColorDefault,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)),
+        border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Icon(FluentIcons.cloud_download, size: 15, color: accent),
           const SizedBox(width: 8),
           Text('插件源', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
-            color: isDark ? const Color(0xFFC0C0E8) : const Color(0xFF5A5A80))),
+            color: FluentTheme.of(context).resources.textFillColorPrimary)),
           const Spacer(),
           Button(
             onPressed: () => _showAddSourceDialog(context, isDark),
@@ -245,13 +245,13 @@ class _PluginPageState extends State<PluginPage> {
           decoration: BoxDecoration(
             color: source.isOfficial
               ? accent.withValues(alpha: 0.12)
-              : (source.enabled ? const Color(0xFF42A5F5).withValues(alpha: 0.12) : (isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0))),
+              : (source.enabled ? FluentTheme.of(context).accentColor.withValues(alpha: 0.12) : (FluentTheme.of(context).resources.cardStrokeColorDefault)),
             borderRadius: BorderRadius.circular(5),
           ),
           child: Icon(
             source.isOfficial ? FluentIcons.verified_brand : FluentIcons.globe,
             size: 13,
-            color: source.isOfficial ? accent : (source.enabled ? const Color(0xFF42A5F5) : (isDark ? const Color(0xFF606080) : const Color(0xFFB0B0C0))),
+            color: source.isOfficial ? accent : (source.enabled ? FluentTheme.of(context).accentColor : (FluentTheme.of(context).resources.textFillColorDisabled)),
           ),
         ),
         const SizedBox(width: 10),
@@ -272,15 +272,15 @@ class _PluginPageState extends State<PluginPage> {
             if (hasError)
               Tooltip(
                 message: source.error,
-                child: Icon(FluentIcons.warning, size: 11, color: Colors.orange),
+                child: Icon(FluentIcons.warning, size: 11, color: FluentTheme.of(context).resources.systemFillColorCaution),
               )
             else if (source.pluginCount > 0)
               Text('${source.pluginCount} 个插件', style: TextStyle(fontSize: 10,
-                color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+                color: FluentTheme.of(context).resources.textFillColorSecondary)),
           ]),
           const SizedBox(height: 1),
           Text(source.url, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 10, color: isDark ? const Color(0xFF707090) : const Color(0xFFA0A0B0))),
+            style: TextStyle(fontSize: 10, color: FluentTheme.of(context).resources.textFillColorTertiary)),
         ])),
         if (!source.isOfficial)
           ToggleSwitch(
@@ -330,13 +330,13 @@ class _PluginPageState extends State<PluginPage> {
       widgets.addAll([
         Row(children: [
           Icon(source.isOfficial ? FluentIcons.verified_brand : FluentIcons.globe, size: 14,
-            color: source.isOfficial ? accent : const Color(0xFF42A5F5)),
+            color: source.isOfficial ? accent : FluentTheme.of(context).accentColor),
           const SizedBox(width: 7),
           Text(source.name, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
-            color: isDark ? const Color(0xFFC0C0E8) : const Color(0xFF5A5A80))),
+            color: FluentTheme.of(context).resources.textFillColorPrimary)),
           const SizedBox(width: 8),
           Text('${entries.length} 个插件', style: TextStyle(fontSize: 11,
-            color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+            color: FluentTheme.of(context).resources.textFillColorSecondary)),
         ]),
         const SizedBox(height: 10),
         ...entries.map((entry) => _buildStoreCard(entry, isDark, accent)),
@@ -351,10 +351,10 @@ class _PluginPageState extends State<PluginPage> {
           Icon(FluentIcons.download, size: 14, color: accent),
           const SizedBox(width: 7),
           Text('本地内置插件', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
-            color: isDark ? const Color(0xFFC0C0E8) : const Color(0xFF5A5A80))),
+            color: FluentTheme.of(context).resources.textFillColorPrimary)),
           const SizedBox(width: 8),
           Text('${orphan.length} 个插件', style: TextStyle(fontSize: 11,
-            color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+            color: FluentTheme.of(context).resources.textFillColorSecondary)),
         ]),
         const SizedBox(height: 10),
         ...orphan.map((entry) => _buildStoreCard(entry, isDark, accent)),
@@ -368,8 +368,8 @@ class _PluginPageState extends State<PluginPage> {
     final isInstalled = entry.isInstalled;
     final isEnabled = entry.isEnabled;
 
-    final cardBg = isDark ? const Color(0xFF252540).withValues(alpha: 0.5) : const Color(0xFFF0F0FA).withValues(alpha: 0.5);
-    final disabledColor = isDark ? const Color(0xFF606080) : const Color(0xFFB0B0C0);
+    final cardBg = FluentTheme.of(context).resources.cardBackgroundFillColorDefault;
+    final disabledColor = FluentTheme.of(context).resources.textFillColorDisabled;
     final activeColor = isSupported ? accent : disabledColor;
 
     final icon = resolvePluginIcon(entry.icon);
@@ -381,7 +381,7 @@ class _PluginPageState extends State<PluginPage> {
         decoration: BoxDecoration(
           color: cardBg,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)),
+          border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault),
         ),
         child: Row(children: [
           Container(
@@ -402,13 +402,13 @@ class _PluginPageState extends State<PluginPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                 decoration: BoxDecoration(
                   color: entry.type == 'dart'
-                    ? const Color(0xFF00E676).withValues(alpha: 0.12)
-                    : const Color(0xFF42A5F5).withValues(alpha: 0.12),
+                    ? FluentTheme.of(context).resources.systemFillColorSuccess.withValues(alpha: 0.12)
+                    : FluentTheme.of(context).accentColor.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(3),
                 ),
                 child: Text(entry.type == 'dart' ? 'Dart' : '原生',
                   style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600,
-                    color: entry.type == 'dart' ? const Color(0xFF00E676) : const Color(0xFF42A5F5))),
+                    color: entry.type == 'dart' ? FluentTheme.of(context).resources.systemFillColorSuccess : FluentTheme.of(context).accentColor)),
               ),
               const SizedBox(width: 4),
               ...entry.platforms.map((p) => Padding(
@@ -429,10 +429,10 @@ class _PluginPageState extends State<PluginPage> {
             ]),
             const SizedBox(height: 2),
             Text(entry.description,
-              style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+              style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.textFillColorSecondary)),
             const SizedBox(height: 1),
             Text('v${entry.version}${entry.author.isNotEmpty ? " · ${entry.author}" : ""}',
-              style: TextStyle(fontSize: 10, color: isDark ? const Color(0xFF707090) : const Color(0xFFA0A0B0))),
+              style: TextStyle(fontSize: 10, color: FluentTheme.of(context).resources.textFillColorTertiary)),
           ])),
           if (!isSupported)
             const Button(
@@ -537,11 +537,11 @@ class _PluginPageState extends State<PluginPage> {
           border: isActive ? Border.all(color: accent.withValues(alpha: 0.3)) : null,
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 14, color: isActive ? accent : (isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+          Icon(icon, size: 14, color: isActive ? accent : (FluentTheme.of(context).resources.textFillColorSecondary)),
           const SizedBox(width: 6),
           Text(label, style: TextStyle(
             fontSize: 13, fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
-            color: isActive ? accent : (isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A)),
+            color: isActive ? accent : (FluentTheme.of(context).resources.textFillColorSecondary),
           )),
         ]),
       ),
@@ -736,7 +736,7 @@ class _PluginPageState extends State<PluginPage> {
           _dialogField('作者', authorCtrl, '', isDark),
           const SizedBox(height: 10),
           Row(children: [
-            Text('分类', style: TextStyle(fontSize: 13, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+            Text('分类', style: TextStyle(fontSize: 13, color: FluentTheme.of(context).resources.textFillColorSecondary)),
             const SizedBox(width: 12),
             DropDownButton(
               title: Text(_categoryLabels[selectedCategory] ?? '扩展'),
@@ -750,11 +750,11 @@ class _PluginPageState extends State<PluginPage> {
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1A1A30) : const Color(0xFFF5F5FF),
+              color: FluentTheme.of(context).resources.solidBackgroundFillColorSecondary,
               borderRadius: BorderRadius.circular(6),
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('将生成以下文件结构：', style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+              Text('将生成以下文件结构：', style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.textFillColorSecondary)),
               const SizedBox(height: 6),
               Text('my_plugin/\n'
                 '  manifest.json\n'
@@ -765,7 +765,7 @@ class _PluginPageState extends State<PluginPage> {
                 '    clicker_plugin.h\n'
                 '    main.c',
                 style: TextStyle(fontSize: 11, fontFamily: 'Consolas, monospace',
-                  color: isDark ? const Color(0xFF70E070) : const Color(0xFF2E7D32))),
+                  color: FluentTheme.of(context).resources.systemFillColorSuccess)),
             ]),
           ),
         ]),
@@ -785,7 +785,7 @@ class _PluginPageState extends State<PluginPage> {
 
   Widget _dialogField(String label, TextEditingController ctrl, String hint, bool isDark) {
     return Row(children: [
-      SizedBox(width: 60, child: Text(label, style: TextStyle(fontSize: 13, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A)))),
+      SizedBox(width: 60, child: Text(label, style: TextStyle(fontSize: 13, color: FluentTheme.of(context).resources.textFillColorSecondary))),
       Expanded(child: TextBox(controller: ctrl, placeholder: hint, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6))),
     ]);
   }
@@ -906,7 +906,7 @@ PLUGIN_EXPORT void PLUGIN_CALL plugin_dispose(void) {
   Widget _buildGroup(String title, bool isDark, List<Widget> children) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
-        color: isDark ? const Color(0xFFC0C0E8) : const Color(0xFF5A5A80))),
+        color: FluentTheme.of(context).resources.textFillColorPrimary)),
       const SizedBox(height: 8),
       ...children,
       const SizedBox(height: 16),
@@ -917,8 +917,8 @@ PLUGIN_EXPORT void PLUGIN_CALL plugin_dispose(void) {
     final manifest = desc.manifest;
     final pm = PluginManager.instance;
     final accent = FluentTheme.of(context).accentColor;
-    final cardBg = isDark ? const Color(0xFF252540).withValues(alpha: 0.5) : const Color(0xFFF0F0FA).withValues(alpha: 0.5);
-    final disabledColor = isDark ? const Color(0xFF606080) : const Color(0xFFB0B0C0);
+    final cardBg = FluentTheme.of(context).resources.cardBackgroundFillColorDefault;
+    final disabledColor = FluentTheme.of(context).resources.textFillColorDisabled;
     final enabled = pm.isEnabled(desc.id);
     final activeColor = enabled ? accent : disabledColor;
     final icon = resolvePluginIcon(manifest.icon);
@@ -930,7 +930,7 @@ PLUGIN_EXPORT void PLUGIN_CALL plugin_dispose(void) {
         decoration: BoxDecoration(
           color: cardBg,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)),
+          border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault),
         ),
         child: Row(children: [
           Container(
@@ -951,26 +951,26 @@ PLUGIN_EXPORT void PLUGIN_CALL plugin_dispose(void) {
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                 decoration: BoxDecoration(
                   color: desc.isBuiltin
-                    ? const Color(0xFF00E676).withValues(alpha: 0.12)
-                    : const Color(0xFF42A5F5).withValues(alpha: 0.12),
+                    ? FluentTheme.of(context).resources.systemFillColorSuccess.withValues(alpha: 0.12)
+                    : FluentTheme.of(context).accentColor.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(3),
                 ),
                 child: Text(desc.isBuiltin ? '内置' : '外部',
                   style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600,
-                    color: desc.isBuiltin ? const Color(0xFF00E676) : const Color(0xFF42A5F5))),
+                    color: desc.isBuiltin ? FluentTheme.of(context).resources.systemFillColorSuccess : FluentTheme.of(context).accentColor)),
               ),
               const SizedBox(width: 4),
               if (desc.state == PluginState.active)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF00E676).withValues(alpha: 0.12),
+                    color: FluentTheme.of(context).resources.systemFillColorSuccess.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(3),
                   ),
-                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(FluentIcons.skype_check, size: 8, color: Color(0xFF00E676)),
-                    SizedBox(width: 2),
-                    Text('运行中', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: Color(0xFF00E676))),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(FluentIcons.skype_check, size: 8, color: FluentTheme.of(context).resources.systemFillColorSuccess),
+                    const SizedBox(width: 2),
+                    Text('运行中', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: FluentTheme.of(context).resources.systemFillColorSuccess)),
                   ]),
                 )
               else if (desc.state == PluginState.error)
@@ -991,7 +991,7 @@ PLUGIN_EXPORT void PLUGIN_CALL plugin_dispose(void) {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFB74D).withValues(alpha: 0.12),
+                      color: FluentTheme.of(context).resources.systemFillColorCaution.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(3),
                     ),
                     child: const Text('待激活', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: Color(0xFFFFB74D))),
@@ -1005,10 +1005,10 @@ PLUGIN_EXPORT void PLUGIN_CALL plugin_dispose(void) {
             ]),
             const SizedBox(height: 2),
             Text('v${manifest.version}${manifest.author.isNotEmpty ? ' · ${manifest.author}' : ''}',
-              style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+              style: TextStyle(fontSize: 11, color: FluentTheme.of(context).resources.textFillColorSecondary)),
             if (manifest.description.isNotEmpty)
               Text(manifest.description,
-                style: TextStyle(fontSize: 10, color: isDark ? const Color(0xFF707090) : const Color(0xFFA0A0B0))),
+                style: TextStyle(fontSize: 10, color: FluentTheme.of(context).resources.textFillColorTertiary)),
           ])),
           ToggleSwitch(
             checked: enabled,
@@ -1049,8 +1049,8 @@ PLUGIN_EXPORT void PLUGIN_CALL plugin_dispose(void) {
 
   Widget _platformBadge(String platform, bool isCurrent, bool isDark) {
     final color = isCurrent
-      ? const Color(0xFFFFB74D)
-      : (isDark ? const Color(0xFF606080) : const Color(0xFFB0B0C0));
+      ? FluentTheme.of(context).resources.systemFillColorCaution
+      : (FluentTheme.of(context).resources.textFillColorDisabled);
     final label = {
       'windows': 'Win',
       'linux': 'Linux',

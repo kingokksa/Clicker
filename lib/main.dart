@@ -6,7 +6,7 @@ import 'app.dart';
 import 'mobile_app.dart';
 import 'services/plugin/plugin_manager.dart';
 import 'services/plugin/declarative_settings.dart';
-import 'services/plugins/macro_plugin.dart';
+import 'services/plugins/automation_plugin.dart';
 import 'services/plugins/hold_trigger_plugin.dart';
 import 'services/plugins/image_recognition_plugin.dart';
 import 'services/plugins/theme_center_plugin.dart';
@@ -16,7 +16,7 @@ import 'services/plugins/schedule_plugin.dart';
 import 'services/plugins/humanize_plugin.dart';
 import 'services/plugins/api_plugin.dart';
 import 'services/plugins/key_alias_plugin.dart';
-import 'services/plugins/script_plugin.dart';
+import 'services/plugins/navigate_plugin.dart';
 import 'services/system_tray_service.dart';
 import 'services/app_logger.dart';
 
@@ -36,7 +36,7 @@ void main() async {
 
 void _registerBuiltinPlugins() {
   final pm = PluginManager.instance;
-  pm.registerDartPlugin(MacroPlugin.new);
+  pm.registerDartPlugin(AutomationPlugin.new);
   pm.registerDartPlugin(HoldTriggerPlugin.new);
   pm.registerDartPlugin(ImageRecognitionPlugin.new);
   pm.registerDartPlugin(ThemeCenterPlugin.new);
@@ -46,7 +46,7 @@ void _registerBuiltinPlugins() {
   pm.registerDartPlugin(HumanizePlugin.new);
   pm.registerDartPlugin(ApiPlugin.new);
   pm.registerDartPlugin(KeyAliasPlugin.new);
-  pm.registerDartPlugin(ScriptPlugin.new);
+  pm.registerDartPlugin(NavigatePlugin.new);
   PluginManager.declarativePageFactory = buildDeclarativePluginPage;
 }
 

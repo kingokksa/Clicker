@@ -7,7 +7,7 @@ import '../../models/hold_trigger_key.dart';
 import '../../models/clicker_config.dart';
 import '../../services/app_state.dart';
 import '../../services/screen_overlay_service.dart';
-import '../../widgets/app_slider.dart';
+import '../../widgets/debounced_text_box.dart';
 
 class HoldTriggerPage extends StatefulWidget {
   const HoldTriggerPage({super.key});
@@ -55,7 +55,7 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF252540).withValues(alpha: 0.3) : const Color(0xFFF0F0FA).withValues(alpha: 0.3),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0), style: BorderStyle.solid),
+        border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault, style: BorderStyle.solid),
       ),
       child: Column(children: [
         Icon(FluentIcons.keyboard_classic, size: 40, color: isDark ? const Color(0xFF505070) : const Color(0xFFB0B0C0)),
@@ -67,7 +67,7 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
 
   Widget _buildKeyCard(HoldTriggerKey key, bool isDark, AppState state) {
     final accentColor = state.accentColor;
-    final cardBg = isDark ? const Color(0xFF252540).withValues(alpha: 0.5) : const Color(0xFFF0F0FA).withValues(alpha: 0.5);
+    final cardBg = FluentTheme.of(context).resources.cardBackgroundFillColorDefault;
 
     String actionDesc;
     switch (key.action) {
@@ -92,7 +92,7 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
         decoration: BoxDecoration(
           color: cardBg,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)),
+          border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault),
         ),
         child: Row(children: [
           Container(
@@ -108,14 +108,14 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
                 : _displayName(key.triggerKey),
               style: TextStyle(
                 fontSize: 13, fontWeight: FontWeight.w700,
-                color: key.enabled ? accentColor : (isDark ? const Color(0xFF606080) : const Color(0xFFB0B0C0)),
+                color: key.enabled ? accentColor : (FluentTheme.of(context).resources.textFillColorDisabled),
               ),
             ),
           ),
           const SizedBox(width: 14),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(actionDesc, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13,
-              color: key.enabled ? null : (isDark ? const Color(0xFF606080) : const Color(0xFFB0B0C0)))),
+              color: key.enabled ? null : (FluentTheme.of(context).resources.textFillColorDisabled))),
             const SizedBox(height: 2),
             Text('间隔 ${key.intervalMs.toInt()}ms${key.backgroundMode ? " · 后台(${key.targetX},${key.targetY})" : ""}',
               style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF707090) : const Color(0xFF9A9AAA))),
@@ -430,15 +430,19 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
 
             const SizedBox(height: 14),
 
-            Text('间隔 ${intervalMs.toInt()}ms', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF6A6A80))),
-            AppSlider(
-              value: intervalMs,
-              min: 10,
-              max: 5000,
-              divisions: 499,
-              label: '${intervalMs.toInt()}ms',
-              onChanged: (v) => setDialogState(() => intervalMs = v),
-            ),
+            Row(children: [
+              Text('间隔', style: TextStyle(fontSize: 12, color: FluentTheme.of(context).resources.textFillColorSecondary)),
+              const Spacer(),
+              DebouncedTextBox(
+                value: intervalMs.toInt(),
+                min: 10,
+                max: 5000,
+                width: 90,
+                onChanged: (v) => setDialogState(() => intervalMs = v.toDouble()),
+              ),
+              const SizedBox(width: 6),
+              const Text('ms', style: TextStyle(fontSize: 12)),
+            ]),
 
             const SizedBox(height: 6),
 
@@ -458,7 +462,7 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
                 decoration: BoxDecoration(
                   color: isDark ? const Color(0xFF1E1E38).withValues(alpha: 0.6) : const Color(0xFFE8E8F4).withValues(alpha: 0.6),
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: isDark ? const Color(0xFF303050) : const Color(0xFFD0D0E0)),
+                  border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault),
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('目标窗口', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF6A6A80))),
@@ -546,7 +550,7 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
                         : Row(mainAxisSize: MainAxisSize.min, children: [
                             const Icon(FluentIcons.map_pin, size: 14),
                             const SizedBox(width: 4),
-                            Text('选取', style: TextStyle(fontSize: 12, color: targetHwnd != 0 ? null : (isDark ? const Color(0xFF606080) : const Color(0xFFB0B0C0)))),
+                            Text('选取', style: TextStyle(fontSize: 12, color: targetHwnd != 0 ? null : (FluentTheme.of(context).resources.textFillColorDisabled))),
                           ]),
                     ),
                   ]),

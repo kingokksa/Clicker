@@ -23,6 +23,12 @@ class _Recorder extends ScheduleActions {
 
   @override
   void stopMacro() => log.add('stopMacro');
+
+  @override
+  void runScript(String? scriptId) => log.add('runScript:$scriptId');
+
+  @override
+  void stopScript() => log.add('stopScript');
 }
 
 /// 测试脚手架：持有任务列表 + 可控时钟。

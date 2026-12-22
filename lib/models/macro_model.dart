@@ -1,6 +1,8 @@
 
 import 'dart:convert';
 
+import 'execution_config.dart';
+
 enum MacroEventType {
   mouseDown,
   mouseUp,
@@ -11,7 +13,11 @@ enum MacroEventType {
   wait,
   drag,
   swipe,
+  mouseMove,
   mouseMoveBy,
+  startClicker,
+  stopClicker,
+  runScript,
 }
 
 class MacroEvent {
@@ -28,6 +34,7 @@ class MacroEvent {
   final int? endX;
   final int? endY;
   final int? durationMs;
+  final String? targetId;
 
   const MacroEvent({
     required this.type,
@@ -43,6 +50,7 @@ class MacroEvent {
     this.endX,
     this.endY,
     this.durationMs,
+    this.targetId,
   });
 
   factory MacroEvent.fromJson(Map<String, dynamic> json) {
@@ -60,6 +68,7 @@ class MacroEvent {
       endX: json['endX'],
       endY: json['endY'],
       durationMs: json['durationMs'],
+      targetId: json['targetId'],
     );
   }
 
@@ -77,6 +86,7 @@ class MacroEvent {
         if (endX != null) 'endX': endX,
         if (endY != null) 'endY': endY,
         if (durationMs != null) 'durationMs': durationMs,
+        if (targetId != null) 'targetId': targetId,
       };
 
   MacroEvent copyWith({
@@ -93,6 +103,7 @@ class MacroEvent {
     int? endX,
     int? endY,
     int? durationMs,
+    Object? targetId = _notProvided,
   }) {
     return MacroEvent(
       type: type ?? this.type,
@@ -108,6 +119,7 @@ class MacroEvent {
       endX: endX ?? this.endX,
       endY: endY ?? this.endY,
       durationMs: durationMs ?? this.durationMs,
+      targetId: targetId == _notProvided ? this.targetId : targetId as String?,
     );
   }
 
@@ -152,6 +164,30 @@ class MacroModel {
     if (events.isEmpty) return 0;
     return events.last.timestampMs;
   }
+
+  ExecutionConfig get executionConfig => ExecutionConfig(
+        speed: speed,
+        repeatCount: repeatCount,
+        hotkey: hotkey,
+        backgroundMode: backgroundMode,
+        backgroundTargetHwnd: backgroundTargetHwnd,
+        backgroundTargetX: backgroundTargetX,
+        backgroundTargetY: backgroundTargetY,
+        backgroundTargetWindowTitle: backgroundTargetWindowTitle,
+        soundEnabled: soundEnabled,
+      );
+
+  MacroModel withExecutionConfig(ExecutionConfig config) => copyWith(
+        speed: config.speed,
+        repeatCount: config.repeatCount,
+        hotkey: config.hotkey,
+        backgroundMode: config.backgroundMode,
+        backgroundTargetHwnd: config.backgroundTargetHwnd,
+        backgroundTargetX: config.backgroundTargetX,
+        backgroundTargetY: config.backgroundTargetY,
+        backgroundTargetWindowTitle: config.backgroundTargetWindowTitle,
+        soundEnabled: config.soundEnabled,
+      );
 
   factory MacroModel.fromJson(Map<String, dynamic> json) {
     return MacroModel(

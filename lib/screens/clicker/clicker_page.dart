@@ -1,5 +1,6 @@
 
 import 'package:fluent_ui/fluent_ui.dart';
+import 'package:flutter/services.dart';
 import '../../widgets/debounced_text_box.dart';
 import 'package:provider/provider.dart';
 import '../../services/app_state.dart';
@@ -7,7 +8,6 @@ import '../../services/screen_overlay_service.dart';
 import '../../models/clicker_config.dart';
 import '../../models/click_settings.dart';
 import '../../widgets/click_settings_panel.dart';
-import '../../models/hotkey_config.dart';
 import '../../models/key_alias.dart';
 import '../../services/key_alias_service.dart';
 
@@ -23,6 +23,32 @@ enum _IntervalUnit { ms, s, min }
 class _ClickerPageState extends State<ClickerPage> {
   _IntervalUnit _intervalUnit = _IntervalUnit.ms;
   final _textTypeController = TextEditingController();
+  List<WindowInfo> _bgWindows = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBgWindows();
+  }
+
+  Future<void> _loadBgWindows() async {
+    try {
+      final result =
+          await const MethodChannel('com.clicker.pro/platform').invokeMethod('enumerateWindows');
+      if (result is! List) return;
+      final list = <WindowInfo>[];
+      for (final item in result) {
+        if (item is Map) {
+          list.add(WindowInfo(
+            hwnd: item['hwnd'] as int,
+            title: (item['title'] as String?) ?? '',
+            className: (item['className'] as String?) ?? '',
+          ));
+        }
+      }
+      if (mounted) setState(() => _bgWindows = list);
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -54,6 +80,8 @@ class _ClickerPageState extends State<ClickerPage> {
       modeSections.addAll([
         _spacing,
         _section(title: '按键动作', icon: FluentIcons.keyboard_classic, child: _buildKeyActionSelector(config, state, theme)),
+        _spacing,
+        _section(title: '后台按键', icon: FluentIcons.remote, child: _buildBackgroundKeySelector(config, state, theme)),
         if (config.keyActionMode == KeyActionMode.repeat) ...[
           _spacing, _section(title: '按键选择', icon: FluentIcons.keyboard_classic, child: _buildKeySelector(context, config, state, theme)),
         ],
@@ -139,7 +167,6 @@ class _ClickerPageState extends State<ClickerPage> {
 
   Widget _section({required String title, required IconData icon, required Widget child}) {
     return Builder(builder: (context) {
-      final isDark = FluentTheme.of(context).brightness == Brightness.dark;
       final accent = FluentTheme.of(context).accentColor;
       return Card(
         padding: const EdgeInsets.all(14),
@@ -158,16 +185,15 @@ class _ClickerPageState extends State<ClickerPage> {
 
   Widget _inlineSection({required String title, required Widget child}) {
     return Builder(builder: (context) {
-      final isDark = FluentTheme.of(context).brightness == Brightness.dark;
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF252540).withValues(alpha: 0.5) : const Color(0xFFF0F0FA).withValues(alpha: 0.5),
+          color: FluentTheme.of(context).resources.cardBackgroundFillColorDefault,
           borderRadius: BorderRadius.circular(8),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
-            color: isDark ? const Color(0xFFC0C0E8) : const Color(0xFF5A5A80))),
+            color: FluentTheme.of(context).resources.textFillColorPrimary)),
           const SizedBox(height: 8),
           child,
         ]),
@@ -177,12 +203,11 @@ class _ClickerPageState extends State<ClickerPage> {
 
   Widget _selectChip(String label, bool selected, VoidCallback onTap, {IconData? icon}) {
     return Builder(builder: (context) {
-      final isDark = FluentTheme.of(context).brightness == Brightness.dark;
       final accent = FluentTheme.of(context).accentColor;
-      final unselectedBg = isDark ? const Color(0xFF303050) : const Color(0xFFE8E8F0);
-      final unselectedBorder = isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8);
-      final unselectedText = isDark ? const Color(0xFFC0C0D8) : const Color(0xFF5A5A70);
-      final unselectedIcon = isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A);
+      final unselectedBg = FluentTheme.of(context).resources.controlFillColorDefault;
+      final unselectedBorder = FluentTheme.of(context).resources.controlStrokeColorDefault;
+      final unselectedText = FluentTheme.of(context).resources.textFillColorSecondary;
+      final unselectedIcon = FluentTheme.of(context).resources.textFillColorSecondary;
       return MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
@@ -218,6 +243,53 @@ class _ClickerPageState extends State<ClickerPage> {
       const SizedBox(width: 8),
       Expanded(child: _selectChip('键盘', config.clickMode == ClickMode.keyboard,
         () => state.setClickerConfig(config.copyWith(clickMode: ClickMode.keyboard)), icon: FluentIcons.keyboard_classic)),
+    ]);
+  }
+
+  Widget _buildBackgroundKeySelector(ClickerConfig config, AppState state, FluentThemeData theme) {
+    final muted = theme.resources.textFillColorSecondary;
+    final enabled = config.backgroundExecutionEnabled;
+    final selected =
+        _bgWindows.any((w) => w.hwnd == config.targetHwnd) ? config.targetHwnd : null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Expanded(child: Text('后台按键', style: TextStyle(fontSize: 13, color: muted))),
+        ToggleSwitch(
+          checked: enabled,
+          onChanged: (v) =>
+              state.setClickerConfig(config.copyWith(backgroundExecutionEnabled: v)),
+        ),
+      ]),
+      if (enabled) ...[
+        const SizedBox(height: 8),
+        Row(children: [
+          Text('目标窗口', style: TextStyle(fontSize: 13, color: muted)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: ComboBox<int>(
+              value: selected,
+              isExpanded: true,
+              placeholder: const Text('未选择', style: TextStyle(fontSize: 12)),
+              items: _bgWindows
+                  .map((w) => ComboBoxItem(
+                        value: w.hwnd,
+                        child: Text(w.title.isEmpty ? '窗口 ${w.hwnd}' : w.title,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12)),
+                      ))
+                  .toList(),
+              onChanged: (hwnd) {
+                if (hwnd == null) return;
+                final win = _bgWindows.firstWhere((w) => w.hwnd == hwnd);
+                state.setClickerConfig(
+                    config.copyWith(targetHwnd: hwnd, targetWindowTitle: win.title));
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          Button(onPressed: _loadBgWindows, child: const Text('刷新')),
+        ]),
+      ],
     ]);
   }
 
@@ -277,8 +349,7 @@ class _ClickerPageState extends State<ClickerPage> {
 
   Widget _buildKeySequenceEditor(BuildContext context, ClickerConfig config, AppState state, FluentThemeData theme) {
     final seq = config.keySequence;
-    final isDark = theme.brightness == Brightness.dark;
-    final containerBg = isDark ? const Color(0xFF303050) : const Color(0xFFF0F0F8);
+    final containerBg = FluentTheme.of(context).resources.solidBackgroundFillColorSecondary;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (seq.isNotEmpty) ...[
         Container(
@@ -296,7 +367,7 @@ class _ClickerPageState extends State<ClickerPage> {
         ),
         const SizedBox(height: 6),
         Row(children: [
-          Text('共 ${seq.length} 个按键', style: TextStyle(fontSize: 12, color: theme.brightness == Brightness.dark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+          Text('共 ${seq.length} 个按键', style: TextStyle(fontSize: 12, color: FluentTheme.of(context).resources.textFillColorSecondary)),
           const Spacer(),
           HyperlinkButton(onPressed: () => state.setClickerConfig(config.copyWith(keySequence: <KeySequenceItem>[])), child: const Text('清空')),
         ]),
@@ -345,8 +416,7 @@ class _ClickerPageState extends State<ClickerPage> {
 
   Widget _buildMouseSequenceEditor(BuildContext context, ClickerConfig config, AppState state, FluentThemeData theme) {
     final seq = config.mouseSequence;
-    final isDark = theme.brightness == Brightness.dark;
-    final containerBg = isDark ? const Color(0xFF303050) : const Color(0xFFF0F0F8);
+    final containerBg = FluentTheme.of(context).resources.solidBackgroundFillColorSecondary;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (seq.isNotEmpty) ...[
         Container(
@@ -364,7 +434,7 @@ class _ClickerPageState extends State<ClickerPage> {
         ),
         const SizedBox(height: 6),
         Row(children: [
-          Text('共 ${seq.length} 个动作', style: TextStyle(fontSize: 12, color: theme.brightness == Brightness.dark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+          Text('共 ${seq.length} 个动作', style: TextStyle(fontSize: 12, color: FluentTheme.of(context).resources.textFillColorSecondary)),
           const Spacer(),
           HyperlinkButton(onPressed: () => state.setClickerConfig(config.copyWith(mouseSequence: <MouseActionItem>[])), child: const Text('清空')),
         ]),
@@ -437,8 +507,7 @@ class _ClickerPageState extends State<ClickerPage> {
 
   Widget _buildComboKeyEditor(BuildContext context, ClickerConfig config, AppState state, FluentThemeData theme) {
     final combo = config.comboKeys;
-    final isDark = theme.brightness == Brightness.dark;
-    final containerBg = isDark ? const Color(0xFF303050) : const Color(0xFFF0F0F8);
+    final containerBg = FluentTheme.of(context).resources.solidBackgroundFillColorSecondary;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Container(
         padding: const EdgeInsets.all(10),
@@ -496,9 +565,13 @@ class _ClickerPageState extends State<ClickerPage> {
         const Text('打字速度:', style: TextStyle(fontSize: 13)),
         const SizedBox(width: 8),
         Text('${config.textTypeDelayMs}ms/字', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-        Expanded(child: Slider(value: config.textTypeDelayMs.toDouble(), min: 10, max: 500, divisions: 49,
-          label: '${config.textTypeDelayMs}ms',
-          onChanged: (v) => state.setClickerConfig(config.copyWith(textTypeDelayMs: v.round())))),
+        DebouncedTextBox(
+          value: config.textTypeDelayMs,
+          min: 10,
+          max: 500,
+          width: 90,
+          onChanged: (v) => state.setClickerConfig(config.copyWith(textTypeDelayMs: v)),
+        ),
       ]),
       const SizedBox(height: 6),
       const Text('快速填充', style: TextStyle(fontSize: 12)),
@@ -604,8 +677,7 @@ class _ClickerPageState extends State<ClickerPage> {
 
   Widget _buildUserIntervention(ClickerConfig config, AppState state, FluentThemeData theme) {
     return Builder(builder: (context) {
-      final isDark = FluentTheme.of(context).brightness == Brightness.dark;
-      final muted = isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A);
+      final muted = FluentTheme.of(context).resources.textFillColorSecondary;
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(child: Text('用户输入时', style: TextStyle(fontSize: 13, color: muted))),
@@ -673,6 +745,19 @@ class _ClickerPageState extends State<ClickerPage> {
           ])),
           const SizedBox(width: 8),
           Button(onPressed: () => _pickPosition(context, state), child: const Text('选取')),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(
+            child: Text('不移动光标',
+                style: TextStyle(
+                    fontSize: 13,
+                    color: FluentTheme.of(context).resources.textFillColorSecondary)),
+          ),
+          ToggleSwitch(
+            checked: config.clickWithoutMovingCursor,
+            onChanged: (v) => state.setClickerConfig(config.copyWith(clickWithoutMovingCursor: v)),
+          ),
         ]),
       ],
     ]);
@@ -778,36 +863,12 @@ class _ClickerPageState extends State<ClickerPage> {
     ]);
   }
 
-  Widget _buildHotkeySelector(BuildContext context, {required String currentKey, required void Function(String) onChanged}) {
-    final parsed = HotkeyConfig.splitHotkey(currentKey);
-    final selectedMods = parsed.mods;
-    final selectedKey = parsed.key;
-    return Wrap(spacing: 4, runSpacing: 4, children: [
-      for (final mod in HotkeyConfig.modifiers)
-        _selectChip(mod, selectedMods.contains(mod), () {
-          final n = List<String>.from(selectedMods);
-          if (selectedMods.contains(mod)) {
-            n.remove(mod);
-          } else {
-            n.add(mod);
-          }
-          onChanged(HotkeyConfig.buildHotkey(n, selectedKey));
-        }),
-      const SizedBox(width: 4),
-      ComboBox<String>(value: HotkeyConfig.keys.contains(selectedKey) ? selectedKey : null, items: HotkeyConfig.keys.map((k) => ComboBoxItem(value: k, child: Text(k, style: const TextStyle(fontSize: 12)))).toList(),
-        onChanged: (v) { if (v != null) onChanged(HotkeyConfig.buildHotkey(selectedMods, v)); },
-        isExpanded: false,
-      ),
-    ]);
-  }
-
   Widget _buildFAB(AppState state, FluentThemeData theme) {
     final isRunning = state.isClickerRunning || state.clickService.isUserPaused;
     final canStart = state.clickerConfig.autoClickEnabled;
     final hotkey = state.hotkeyConfig.startStopClicker;
-    final isDark = theme.brightness == Brightness.dark;
     final accent = theme.accentColor;
-    final fabColor = !canStart ? (isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8)) : (isRunning ? Colors.red : accent);
+    final fabColor = !canStart ? (FluentTheme.of(context).resources.controlStrokeColorDefault) : (isRunning ? FluentTheme.of(context).resources.systemFillColorCritical : accent);
     return MouseRegion(
       cursor: canStart ? SystemMouseCursors.click : SystemMouseCursors.forbidden,
       child: GestureDetector(
@@ -825,7 +886,7 @@ class _ClickerPageState extends State<ClickerPage> {
                 offset: const Offset(0, 4),
               ),
               BoxShadow(
-                color: (isDark ? const Color(0xFF1A1A2E) : const Color(0xFFF5F5FA)).withValues(alpha: 0.3),
+                color: (FluentTheme.of(context).resources.solidBackgroundFillColorSecondary).withValues(alpha: 0.3),
                 blurRadius: 8,
                 offset: const Offset(0, 2),
               ),
@@ -845,14 +906,14 @@ class _ClickerPageState extends State<ClickerPage> {
   Widget _buildFollowBanner(AppState state) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(color: const Color(0xFF00B0FF).withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFF00B0FF).withValues(alpha: 0.35))),
+      decoration: BoxDecoration(color: FluentTheme.of(context).accentColor.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: FluentTheme.of(context).accentColor.withValues(alpha: 0.35))),
       child: Row(children: [
-        const Icon(FluentIcons.machine_learning, size: 16, color: Color(0xFF00B0FF)),
+        Icon(FluentIcons.machine_learning, size: 16, color: FluentTheme.of(context).accentColor),
         const SizedBox(width: 8),
-        const Text('由图像识别控制', style: TextStyle(color: Color(0xFF00B0FF), fontSize: 13, fontWeight: FontWeight.w600)),
+        Text('由图像识别控制', style: TextStyle(color: FluentTheme.of(context).accentColor, fontSize: 13, fontWeight: FontWeight.w600)),
         const SizedBox(width: 10),
-        Text('落点跟随目标中心 · ${state.clickService.followIntervalMs}ms', style: TextStyle(color: const Color(0xFF00B0FF).withValues(alpha: 0.8), fontSize: 12)),
+        Text('落点跟随目标中心 · ${state.clickService.followIntervalMs}ms', style: TextStyle(color: FluentTheme.of(context).accentColor.withValues(alpha: 0.8), fontSize: 12)),
       ]),
     );
   }
@@ -860,7 +921,7 @@ class _ClickerPageState extends State<ClickerPage> {
   Widget _buildStatusBar(AppState state, FluentThemeData theme) {
     final isKeyboard = state.clickerConfig.clickMode == ClickMode.keyboard;
     final paused = state.clickService.isUserPaused;
-    final statusColor = paused ? const Color(0xFFFFB300) : const Color(0xFF00E676);
+    final statusColor = paused ? FluentTheme.of(context).resources.systemFillColorCaution : FluentTheme.of(context).resources.systemFillColorSuccess;
     final showStats = state.clickerConfig.statsEnabled;
     String fmtElapsed(Duration? elapsed) => elapsed != null
         ? (elapsed.inHours > 0 ? '${elapsed.inHours}h ${elapsed.inMinutes % 60}m' : (elapsed.inMinutes > 0 ? '${elapsed.inMinutes}m ${elapsed.inSeconds % 60}s' : '${elapsed.inSeconds}s'))
@@ -913,11 +974,10 @@ class _KeyPickerDialogState extends State<_KeyPickerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = FluentTheme.of(context).brightness == Brightness.dark;
     final accent = FluentTheme.of(context).accentColor;
-    final unselectedBg = isDark ? const Color(0xFF303050) : const Color(0xFFE8E8F0);
-    final unselectedBorder = isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8);
-    final unselectedText = isDark ? const Color(0xFFC0C0D8) : const Color(0xFF5A5A70);
+    final unselectedBg = FluentTheme.of(context).resources.controlFillColorDefault;
+    final unselectedBorder = FluentTheme.of(context).resources.controlStrokeColorDefault;
+    final unselectedText = FluentTheme.of(context).resources.textFillColorSecondary;
     return ContentDialog(
       title: const Text('选择按键'),
       constraints: const BoxConstraints(maxWidth: 400, maxHeight: 756),
@@ -996,11 +1056,10 @@ class _SequenceKeyPickerDialogState extends State<_SequenceKeyPickerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = FluentTheme.of(context).brightness == Brightness.dark;
     final accent = FluentTheme.of(context).accentColor;
-    final unselectedBg = isDark ? const Color(0xFF303050) : const Color(0xFFE8E8F0);
-    final unselectedBorder = isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8);
-    final unselectedText = isDark ? const Color(0xFFC0C0D8) : const Color(0xFF5A5A70);
+    final unselectedBg = FluentTheme.of(context).resources.controlFillColorDefault;
+    final unselectedBorder = FluentTheme.of(context).resources.controlStrokeColorDefault;
+    final unselectedText = FluentTheme.of(context).resources.textFillColorSecondary;
     return ContentDialog(
       title: const Text('添加按键'),
       constraints: const BoxConstraints(maxWidth: 400, maxHeight: 756),
@@ -1014,8 +1073,9 @@ class _SequenceKeyPickerDialogState extends State<_SequenceKeyPickerDialog> {
         Row(children: [
           const Text('延迟:', style: TextStyle(fontSize: 12)),
           const SizedBox(width: 6),
-          Text('${_delayMs}ms', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-          Expanded(child: Slider(value: _delayMs.toDouble(), min: 0, max: 1000, divisions: 50, onChanged: (v) => setState(() => _delayMs = v.round()))),
+          DebouncedTextBox(value: _delayMs, min: 0, max: 1000, width: 90, onChanged: (v) => setState(() => _delayMs = v)),
+          const SizedBox(width: 6),
+          const Text('ms', style: TextStyle(fontSize: 12)),
         ]),
         const SizedBox(height: 8),
         ..._categories.map((cat) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1061,11 +1121,10 @@ class _ComboKeyPickerDialogState extends State<_ComboKeyPickerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = FluentTheme.of(context).brightness == Brightness.dark;
     final accent = FluentTheme.of(context).accentColor;
-    final unselectedBg = isDark ? const Color(0xFF303050) : const Color(0xFFE8E8F0);
-    final unselectedBorder = isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8);
-    final unselectedText = isDark ? const Color(0xFFC0C0D8) : const Color(0xFF5A5A70);
+    final unselectedBg = FluentTheme.of(context).resources.controlFillColorDefault;
+    final unselectedBorder = FluentTheme.of(context).resources.controlStrokeColorDefault;
+    final unselectedText = FluentTheme.of(context).resources.textFillColorSecondary;
     final keys = widget.isModifier ? _modifierKeys : null;
     return ContentDialog(
       title: Text(widget.isModifier ? '选择修饰键' : '选择普通键'),
@@ -1132,11 +1191,10 @@ class _MouseActionPickerDialogState extends State<_MouseActionPickerDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = FluentTheme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
     final accent = theme.accentColor;
-    final unselectedBg = isDark ? const Color(0xFF303050) : const Color(0xFFE8E8F0);
-    final unselectedBorder = isDark ? const Color(0xFF404060) : const Color(0xFFD0D0D8);
-    final unselectedText = isDark ? const Color(0xFFC0C0D8) : const Color(0xFF5A5A70);
+    final unselectedBg = FluentTheme.of(context).resources.controlFillColorDefault;
+    final unselectedBorder = FluentTheme.of(context).resources.controlStrokeColorDefault;
+    final unselectedText = FluentTheme.of(context).resources.textFillColorSecondary;
     return ContentDialog(
       title: const Text('添加动作'),
       constraints: const BoxConstraints(maxWidth: 400, maxHeight: 756),
@@ -1172,8 +1230,11 @@ class _MouseActionPickerDialogState extends State<_MouseActionPickerDialog> {
         const Text('步进延迟', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
         const SizedBox(height: 6),
         Row(children: [
-          Text(_action == MouseActionType.delay ? '等待 ${_delayMs}ms' : '动作后延迟 ${_delayMs}ms', style: const TextStyle(fontSize: 12)),
-          Expanded(child: Slider(value: _delayMs.toDouble(), min: 0, max: 2000, divisions: 80, onChanged: (v) => setState(() => _delayMs = v.round()))),
+          Text(_action == MouseActionType.delay ? '等待' : '动作后延迟', style: const TextStyle(fontSize: 12)),
+          const SizedBox(width: 8),
+          DebouncedTextBox(value: _delayMs, min: 0, max: 2000, width: 90, onChanged: (v) => setState(() => _delayMs = v)),
+          const SizedBox(width: 6),
+          const Text('ms', style: TextStyle(fontSize: 12)),
         ]),
       ])),
       actions: [FilledButton(onPressed: () {

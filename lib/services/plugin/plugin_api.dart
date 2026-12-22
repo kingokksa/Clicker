@@ -76,11 +76,17 @@ class PluginHostServices {
   final Future<void> Function(String key) keyDown;
   final Future<void> Function(String key) keyUp;
   final Future<void> Function(int x, int y) moveCursor;
+  final Future<void> Function(int dx, int dy) moveCursorBy;
   final Future<void> Function(double dx, double dy) scroll;
   final Future<Uint8List?> Function(int x, int y, int w, int h) captureScreen;
   final void Function(String title, String message) showNotification;
   final Future<String?> Function() readClipboard;
   final Future<void> Function(String text) writeClipboard;
+  final Future<bool> Function(String slot, String hotkey, void Function() handler)
+      registerHotkey;
+  final Future<void> Function(String slot) unregisterHotkey;
+  final void Function(bool enabled) setUserInputMonitor;
+  final void Function() notifyHostChanged;
 
   const PluginHostServices({
     required this.mouseDown,
@@ -88,11 +94,16 @@ class PluginHostServices {
     required this.keyDown,
     required this.keyUp,
     required this.moveCursor,
+    required this.moveCursorBy,
     required this.scroll,
     required this.captureScreen,
     required this.showNotification,
     required this.readClipboard,
     required this.writeClipboard,
+    required this.registerHotkey,
+    required this.unregisterHotkey,
+    required this.setUserInputMonitor,
+    required this.notifyHostChanged,
   });
 }
 
@@ -160,6 +171,18 @@ class PluginContext {
     onVisionProviderRegistered(pluginId, reg);
   }
 
+  Future<bool> registerHotkey(
+    String slot,
+    String hotkey,
+    void Function() handler,
+  ) async {
+    final ok = await services.registerHotkey(slot, hotkey, handler);
+    _undoRegistrations.add(() {
+      services.unregisterHotkey(slot);
+    });
+    return ok;
+  }
+
   void Function() on(String event, PluginEventHandler handler) {
     final unsubscribe = events.on(event, handler, subscriber: pluginId);
     _eventUnsubscribers.add(unsubscribe);
@@ -174,6 +197,9 @@ class PluginContext {
       unsub();
     }
     _eventUnsubscribers.clear();
+    for (final undo in _undoRegistrations.reversed) {
+      undo();
+    }
     _undoRegistrations.clear();
   }
 }

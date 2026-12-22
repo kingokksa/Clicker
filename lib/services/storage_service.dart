@@ -7,6 +7,7 @@ import 'app_paths.dart';
 import 'local_storage.dart';
 import 'key_alias_service.dart';
 import 'script_engine.dart';
+import 'automation_compiler.dart';
 import '../models/clicker_config.dart';
 import '../models/hold_trigger_key.dart';
 import '../models/hotkey_config.dart';
@@ -192,26 +193,6 @@ class StorageService {
         .toList();
   }
 
-  Future<void> saveMacro(MacroModel macro) async {
-    final file = File('$_macrosDir/${macro.id}.json');
-    await file.writeAsString(macro.toJsonString());
-  }
-
-  Future<MacroModel?> loadMacro(String id) async {
-    final file = File('$_macrosDir/$id.json');
-    if (await file.exists()) {
-      return MacroModel.fromJsonString(await file.readAsString());
-    }
-    return null;
-  }
-
-  Future<void> deleteMacro(String id) async {
-    final file = File('$_macrosDir/$id.json');
-    if (await file.exists()) {
-      await file.delete();
-    }
-  }
-
   Future<List<MacroModel>> loadAllMacros() async {
     final files = await listMacroFiles();
     final macros = <MacroModel>[];
@@ -225,16 +206,16 @@ class StorageService {
     return macros;
   }
 
-  Future<void> saveScript(ScriptModel script) async {
-    final file = File('$_scriptsDir/${script.id}.json');
-    await file.writeAsString(jsonEncode(script.toJson()));
+  Future<void> saveAutomation(ScriptModel automation) async {
+    final file = File('$_scriptsDir/${automation.id}.json');
+    await file.writeAsString(jsonEncode(automation.toJson()));
   }
 
-  Future<void> deleteScript(String id) async {
+  Future<void> deleteAutomation(String id) async {
     final file = File('$_scriptsDir/$id.json');
-    if (await file.exists()) {
-      await file.delete();
-    }
+    if (await file.exists()) await file.delete();
+    final legacy = File('$_macrosDir/$id.json');
+    if (await legacy.exists()) await legacy.delete();
   }
 
   Future<List<ScriptModel>> loadAllScripts() async {
@@ -252,6 +233,26 @@ class StorageService {
     return scripts;
   }
 
+  Future<List<ScriptModel>> loadAllAutomations() async {
+    final automations = await loadAllScripts();
+    final known = automations.map((a) => a.id).toSet();
+    for (final macro in await loadAllMacros()) {
+      if (known.contains(macro.id)) continue;
+      final converted = ScriptModel(
+        id: macro.id,
+        name: macro.name,
+        commands: AutomationCompiler.macroEventsToCommands(macro.events),
+        enabled: macro.enabled,
+        createdAt: macro.createdAt,
+        config: macro.executionConfig,
+      );
+      automations.add(converted);
+      await saveAutomation(converted);
+    }
+    automations.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return automations;
+  }
+
 
   Future<String> exportConfig({
     required ClickerConfig clickerConfig,
@@ -264,7 +265,7 @@ class StorageService {
     double? uiScale,
     bool? macroRecordMouseMove,
   }) async {
-    final macros = await loadAllMacros();
+    final automations = await loadAllAutomations();
     final data = {
       'version': 2,
       'clickerConfig': clickerConfig.toJson(),
@@ -278,7 +279,7 @@ class StorageService {
         'macroRecordMouseMove': macroRecordMouseMove,
       if (holdTriggerKeys != null)
         'holdTriggerKeys': holdTriggerKeys.map((k) => k.toJson()).toList(),
-      'macros': macros.map((m) => m.toJson()).toList(),
+      'automations': automations.map((a) => a.toJson()).toList(),
       'profiles': {
         'list': listProfiles(),
         'data': {
@@ -349,11 +350,35 @@ class StorageService {
         await setMacroRecordMouseMove(macroRecordMouseMove);
       }
 
+      final legacyMacros = <ScriptModel>[];
       if (data['macros'] != null) {
         for (final m in data['macros'] as List) {
           final macro = MacroModel.fromJson(m as Map<String, dynamic>);
-          await saveMacro(macro);
+          legacyMacros.add(ScriptModel(
+            id: macro.id,
+            name: macro.name,
+            commands: AutomationCompiler.macroEventsToCommands(macro.events),
+            enabled: macro.enabled,
+            createdAt: macro.createdAt,
+            config: macro.executionConfig,
+          ));
         }
+      }
+
+      if (data['scripts'] != null) {
+        for (final s in data['scripts'] as List) {
+          await saveAutomation(ScriptModel.fromJson(s as Map<String, dynamic>));
+        }
+      }
+
+      if (data['automations'] != null) {
+        for (final a in data['automations'] as List) {
+          await saveAutomation(ScriptModel.fromJson(a as Map<String, dynamic>));
+        }
+      }
+
+      for (final legacy in legacyMacros) {
+        await saveAutomation(legacy);
       }
 
       if (data['profiles'] != null) {

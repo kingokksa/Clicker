@@ -13,6 +13,10 @@ abstract class ScheduleActions {
   void playMacro(String? macroId);
 
   void stopMacro();
+
+  void runScript(String? scriptId);
+
+  void stopScript();
 }
 
 class ScheduleController {
@@ -139,6 +143,10 @@ class ScheduleController {
         actions.playMacro(s.macroId);
       case ScheduleAction.stopMacro:
         actions.stopMacro();
+      case ScheduleAction.runScript:
+        actions.runScript(s.scriptId);
+      case ScheduleAction.stopScript:
+        actions.stopScript();
     }
   }
 

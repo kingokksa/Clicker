@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "官方插件",
-  "updated": "2026-08-21",
+  "updated": "2026-12-22",
   "plugins": [
     {
       "id": "hold_trigger",
@@ -32,16 +32,30 @@
       "minAppVersion": 1
     },
     {
-      "id": "macro",
-      "name": "宏录制与回放",
+      "id": "automation",
+      "name": "自动化",
       "version": "1.0.0",
       "author": "Clicker",
-      "description": "录制鼠标键盘操作并回放",
+      "description": "录制、编辑与运行自动化脚本",
       "category": "automation",
       "platforms": ["windows", "linux", "macos"],
       "type": "dart",
-      "dartPluginId": "macro",
+      "dartPluginId": "automation",
       "icon": "record2",
+      "size": 0,
+      "minAppVersion": 1
+    },
+    {
+      "id": "navigate",
+      "name": "自动寻路",
+      "version": "1.0.0",
+      "author": "Clicker",
+      "description": "按颜色、图像与 OCR 自动寻路和镜头跟随",
+      "category": "vision",
+      "platforms": ["windows"],
+      "type": "dart",
+      "dartPluginId": "navigate",
+      "icon": "explore_content",
       "size": 0,
       "minAppVersion": 1
     },
@@ -112,6 +126,20 @@
       "type": "dart",
       "dartPluginId": "humanize",
       "icon": "accounts",
+      "size": 0,
+      "minAppVersion": 1
+    },
+    {
+      "id": "external_api",
+      "name": "外部接口",
+      "version": "1.0.0",
+      "author": "Clicker",
+      "description": "MCP 与 REST 外部调用接口",
+      "category": "automation",
+      "platforms": ["windows", "linux", "macos"],
+      "type": "dart",
+      "dartPluginId": "external_api",
+      "icon": "developer_tools",
       "size": 0,
       "minAppVersion": 1
     },

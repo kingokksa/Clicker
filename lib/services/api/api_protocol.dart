@@ -51,8 +51,8 @@ Future<Map<String, dynamic>?> handleRpcMessage(
         },
         'serverInfo': {'name': 'clicker', 'version': apiVersion},
         'instructions': '本服务器暴露 Clicker 连点器的全部能力：'
-            '连点控制与参数配置、宏录制与回放、视觉识别（找图/OCR/取色/截屏）、'
-            '定时任务、配置档案、脚本执行。'
+            '连点控制与参数配置、自动化录制与运行、视觉识别（找图/OCR/取色/截屏）、'
+            '定时任务、配置档案。'
             '先调用 tools/list 查看全部工具；'
             '坐标类工具的返回值可直接作为另一些工具的入参。',
       });

@@ -27,19 +27,19 @@ class MobileHumanizePage extends StatelessWidget {
         children: [
           _card(isDark, '拟人模式', Icons.people_outline, accent,
               '在点击间隔上叠加 ±40% 随机抖动，使节奏更接近真人操作',
-              _buildHumanLike(config, state, isDark, accent)),
+              _buildHumanLike(context, config, state, isDark, accent)),
           const SizedBox(height: 12),
           _card(isDark, '随机延迟', Icons.more_time, accent,
               '每次点击额外附加一段 N~M 毫秒的随机延迟',
-              _buildRandomDelay(config, state, isDark)),
+              _buildRandomDelay(context, config, state, isDark)),
           const SizedBox(height: 12),
           _card(isDark, '随机偏移', Icons.open_with, accent,
               '点击位置在目标点附近 N~M 像素内随机偏移',
-              _buildRandomOffset(config, state, isDark, accent)),
+              _buildRandomOffset(context, config, state, isDark, accent)),
           const SizedBox(height: 12),
           _card(isDark, '按键抖动', Icons.keyboard_outlined, accent,
               '键盘按键间隔附加 N~M 毫秒的随机抖动',
-              _buildJitter(config, state, isDark)),
+              _buildJitter(context, config, state, isDark)),
         ],
       ),
     );
@@ -70,8 +70,7 @@ class MobileHumanizePage extends StatelessWidget {
   }
 
 
-  Widget _buildHumanLike(
-      ClickerConfig config, MobileAppState state, bool isDark, Color accent) {
+  Widget _buildHumanLike(BuildContext context,       ClickerConfig config, MobileAppState state, bool isDark, Color accent) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _switchRow('启用拟人模式', config.humanLikeEnabled, accent,
           (v) => state.setClickerConfig(config.copyWith(humanLikeEnabled: v))),
@@ -86,27 +85,16 @@ class MobileHumanizePage extends StatelessWidget {
           const SizedBox(height: 10),
           Row(children: [
             const SizedBox(width: 70, child: Text('暂停概率', style: TextStyle(fontSize: 12))),
-            Expanded(
-              child: Slider(
-                value: config.humanLikePauseChance.toDouble(),
-                min: 1,
-                max: 20,
-                divisions: 19,
-                label: '${config.humanLikePauseChance}%',
-                onChanged: (v) => state.setClickerConfig(
-                    config.copyWith(humanLikePauseChance: v.round())),
-              ),
-            ),
-            SizedBox(
-              width: 40,
-              child: Text('${config.humanLikePauseChance}%',
-                  style: const TextStyle(fontSize: 12)),
-            ),
+            const Spacer(),
+            _numField(context, config.humanLikePauseChance, isDark, (v) =>
+                state.setClickerConfig(config.copyWith(humanLikePauseChance: v))),
+            const SizedBox(width: 6),
+            const Text('%', style: TextStyle(fontSize: 12)),
           ]),
           const SizedBox(height: 4),
           Row(children: [
             const SizedBox(width: 70, child: Text('暂停时长', style: TextStyle(fontSize: 12))),
-            _numField(config.humanLikePauseMinMs, isDark, (v) {
+            _numField(context, config.humanLikePauseMinMs, isDark, (v) {
               if (v > 0) {
                 state.setClickerConfig(config.copyWith(humanLikePauseMinMs: v));
               }
@@ -114,7 +102,7 @@ class MobileHumanizePage extends StatelessWidget {
             const SizedBox(width: 6),
             const Text('-', style: TextStyle(fontSize: 13)),
             const SizedBox(width: 6),
-            _numField(config.humanLikePauseMaxMs, isDark, (v) {
+            _numField(context, config.humanLikePauseMaxMs, isDark, (v) {
               if (v > 0) {
                 state.setClickerConfig(config.copyWith(humanLikePauseMaxMs: v));
               }
@@ -128,8 +116,7 @@ class MobileHumanizePage extends StatelessWidget {
   }
 
 
-  Widget _buildRandomDelay(
-      ClickerConfig config, MobileAppState state, bool isDark) {
+  Widget _buildRandomDelay(BuildContext context,       ClickerConfig config, MobileAppState state, bool isDark) {
     final enabled = config.randomDelayMinMs > 0 || config.randomDelayMaxMs > 0;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _switchRow('启用随机延迟', enabled, state.accentColor, (v) {
@@ -142,12 +129,12 @@ class MobileHumanizePage extends StatelessWidget {
         const SizedBox(height: 10),
         Row(children: [
           const SizedBox(width: 70, child: Text('最小', style: TextStyle(fontSize: 12))),
-          _numField(config.randomDelayMinMs, isDark, (v) =>
+          _numField(context, config.randomDelayMinMs, isDark, (v) =>
               state.setClickerConfig(config.copyWith(randomDelayMinMs: v))),
           const SizedBox(width: 6),
           const Text('-', style: TextStyle(fontSize: 13)),
           const SizedBox(width: 6),
-          _numField(config.randomDelayMaxMs, isDark, (v) =>
+          _numField(context, config.randomDelayMaxMs, isDark, (v) =>
               state.setClickerConfig(config.copyWith(randomDelayMaxMs: v))),
           const SizedBox(width: 6),
           const Text('ms', style: TextStyle(fontSize: 12)),
@@ -157,8 +144,7 @@ class MobileHumanizePage extends StatelessWidget {
   }
 
 
-  Widget _buildRandomOffset(
-      ClickerConfig config, MobileAppState state, bool isDark, Color accent) {
+  Widget _buildRandomOffset(BuildContext context,       ClickerConfig config, MobileAppState state, bool isDark, Color accent) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _switchRow('启用随机偏移', config.randomOffsetEnabled, accent,
           (v) => state.setClickerConfig(config.copyWith(randomOffsetEnabled: v))),
@@ -166,37 +152,22 @@ class MobileHumanizePage extends StatelessWidget {
         const SizedBox(height: 10),
         Row(children: [
           const SizedBox(width: 70, child: Text('范围', style: TextStyle(fontSize: 12))),
-          _numField(config.randomOffsetMinPx, isDark, (v) =>
+          _numField(context, config.randomOffsetMinPx, isDark, (v) =>
               state.setClickerConfig(config.copyWith(randomOffsetMinPx: v))),
           const SizedBox(width: 6),
           const Text('~', style: TextStyle(fontSize: 13)),
           const SizedBox(width: 6),
-          _numField(config.randomOffsetMaxPx, isDark, (v) =>
+          _numField(context, config.randomOffsetMaxPx, isDark, (v) =>
               state.setClickerConfig(config.copyWith(randomOffsetMaxPx: v))),
           const SizedBox(width: 6),
           const Text('px', style: TextStyle(fontSize: 12)),
-        ]),
-        const SizedBox(height: 4),
-        Row(children: [
-          const SizedBox(width: 70),
-          Expanded(
-            child: Slider(
-              value: config.randomOffsetMaxPx.toDouble().clamp(1.0, 50.0),
-              min: 1,
-              max: 50,
-              divisions: 49,
-              label: '${config.randomOffsetMaxPx}px',
-              onChanged: (v) => state.setClickerConfig(
-                  config.copyWith(randomOffsetMaxPx: v.round())),
-            ),
-          ),
         ]),
       ],
     ]);
   }
 
 
-  Widget _buildJitter(ClickerConfig config, MobileAppState state, bool isDark) {
+  Widget _buildJitter(BuildContext context, ClickerConfig config, MobileAppState state, bool isDark) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _switchRow('启用按键抖动', config.jitterEnabled, state.accentColor,
           (v) => state.setClickerConfig(config.copyWith(jitterEnabled: v))),
@@ -204,12 +175,12 @@ class MobileHumanizePage extends StatelessWidget {
         const SizedBox(height: 10),
         Row(children: [
           const SizedBox(width: 70, child: Text('范围', style: TextStyle(fontSize: 12))),
-          _numField(config.jitterMinMs, isDark, (v) =>
+          _numField(context, config.jitterMinMs, isDark, (v) =>
               state.setClickerConfig(config.copyWith(jitterMinMs: v))),
           const SizedBox(width: 6),
           const Text('~', style: TextStyle(fontSize: 13)),
           const SizedBox(width: 6),
-          _numField(config.jitterMaxMs, isDark, (v) =>
+          _numField(context, config.jitterMaxMs, isDark, (v) =>
               state.setClickerConfig(config.copyWith(jitterMaxMs: v))),
           const SizedBox(width: 6),
           const Text('ms', style: TextStyle(fontSize: 12)),
@@ -226,7 +197,7 @@ class MobileHumanizePage extends StatelessWidget {
     ]);
   }
 
-  Widget _numField(int value, bool isDark, ValueChanged<int> onChanged) {
+  Widget _numField(BuildContext context, int value, bool isDark, ValueChanged<int> onChanged) {
     return SizedBox(
       width: 62,
       height: 36,
@@ -239,7 +210,7 @@ class MobileHumanizePage extends StatelessWidget {
           isDense: true,
           contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
           filled: true,
-          fillColor: isDark ? const Color(0xFF303050) : const Color(0xFFF0F0F8),
+          fillColor: Theme.of(context).colorScheme.surfaceContainerLow,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(6),
             borderSide: BorderSide.none,

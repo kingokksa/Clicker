@@ -1,78 +1,33 @@
+import '../models/script_condition.dart';
+import '../models/script_model.dart';
+import 'action_executor.dart';
+import 'automation_compiler.dart';
 
-import 'dart:async';
+export '../models/script_model.dart';
 
 enum ScriptStatus { idle, running, paused }
 
-class ScriptCommand {
-  final String action;
-  final Map<String, dynamic> params;
-
-  const ScriptCommand(this.action, this.params);
-
-  Map<String, dynamic> toJson() => {'action': action, ...params};
-
-  factory ScriptCommand.fromJson(Map<String, dynamic> json) {
-    final copy = Map<String, dynamic>.from(json)..remove('action');
-    return ScriptCommand(json['action'] as String? ?? 'delay', copy);
-  }
-}
-
-class ScriptModel {
-  final String id;
-  String name;
-  List<ScriptCommand> commands;
-  bool enabled;
-  DateTime createdAt;
-
-  ScriptModel({
-    required this.id,
-    required this.name,
-    required this.commands,
-    this.enabled = true,
-    DateTime? createdAt,
-  }) : createdAt = createdAt ?? DateTime.now();
-
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'name': name,
-    'commands': commands.map((c) => c.toJson()).toList(),
-    'enabled': enabled,
-    'createdAt': createdAt.toIso8601String(),
-  };
-
-  factory ScriptModel.fromJson(Map<String, dynamic> json) => ScriptModel(
-    id: json['id'] ?? '',
-    name: json['name'] ?? '',
-    commands: (json['commands'] as List<dynamic>?)
-        ?.map((c) => ScriptCommand.fromJson(c as Map<String, dynamic>))
-        .toList() ?? [],
-    enabled: json['enabled'] ?? true,
-    createdAt: json['createdAt'] != null ? DateTime.parse(json['createdAt']) : DateTime.now(),
-  );
-}
-
 class ScriptEngine {
-  ScriptStatus _status = ScriptStatus.idle;
-  int _currentLine = 0;
-  int _steps = 0;
-  Completer<void>? _pauseCompleter;
+  ScriptEngine(this._executor);
+
+  final ActionExecutor _executor;
 
   void Function(ScriptStatus status)? onStatusChanged;
   void Function(int line, int total)? onProgress;
   void Function(String message)? onLog;
   void Function(String message)? onError;
 
-  ScriptStatus get status => _status;
-  int get currentLine => _currentLine;
+  static const int maxRepeatCount = 10000;
+  static const int _maxRepeatDepth = 8;
 
-  Future<void> Function(int x, int y, String button)? doClick;
-  Future<void> Function(int x, int y)? doMove;
-  Future<void> Function(String key)? doKeyPress;
-  Future<void> Function(String key)? doKeyRelease;
-  Future<void> Function(double dx, double dy)? doScroll;
-  Future<void> Function(String text, int delayMs)? doType;
-  Future<void> Function()? doStartClicker;
-  Future<void> Function()? doStopClicker;
+  ScriptStatus get status {
+    if (!_executor.isRunning || _executor.activeKind != 'script') {
+      return ScriptStatus.idle;
+    }
+    return _executor.isPaused ? ScriptStatus.paused : ScriptStatus.running;
+  }
+
+  bool get isRunning => status != ScriptStatus.idle;
 
   static String formatScript(List<ScriptCommand> commands) {
     final lines = <String>[];
@@ -87,16 +42,49 @@ class ScriptEngine {
       final p = cmd.params;
       switch (cmd.action) {
         case 'click':
-          lines.add('${pad}click ${p['x'] ?? 0} ${p['y'] ?? 0} ${p['button'] ?? 'left'}');
+          final extras = <String>[
+            if (p['holdMs'] != null) '${p['holdMs']}',
+            if (p['doubleClick'] == true) 'double',
+          ];
+          lines.add([
+            '${pad}click ${p['x'] ?? 0} ${p['y'] ?? 0} ${p['button'] ?? 'left'}',
+            ...extras,
+          ].join(' '));
+          break;
+        case 'mousedown':
+          lines.add('${pad}mousedown ${p['x'] ?? 0} ${p['y'] ?? 0} ${p['button'] ?? 'left'}');
+          break;
+        case 'mouseup':
+          lines.add('${pad}mouseup ${p['x'] ?? 0} ${p['y'] ?? 0} ${p['button'] ?? 'left'}');
           break;
         case 'key':
           lines.add('${pad}key ${p['key'] ?? 'enter'}');
+          break;
+        case 'keydown':
+          lines.add('${pad}keydown ${p['key'] ?? 'enter'}');
+          break;
+        case 'keyup':
+          lines.add('${pad}keyup ${p['key'] ?? 'enter'}');
           break;
         case 'delay':
           lines.add('${pad}delay ${p['ms'] ?? 100}');
           break;
         case 'move':
           lines.add('${pad}move ${p['x'] ?? 0} ${p['y'] ?? 0}');
+          break;
+        case 'moveby':
+          lines.add('${pad}moveby ${p['dx'] ?? 0} ${p['dy'] ?? 0}');
+          break;
+        case 'drag':
+          lines.add(
+              '${pad}drag ${p['x'] ?? 0} ${p['y'] ?? 0} ${p['endX'] ?? 0} ${p['endY'] ?? 0} ${p['durationMs'] ?? 300}');
+          break;
+        case 'swipe':
+          lines.add(
+              '${pad}swipe ${p['x'] ?? 0} ${p['y'] ?? 0} ${p['endX'] ?? 0} ${p['endY'] ?? 0} ${p['durationMs'] ?? 200}');
+          break;
+        case 'longpress':
+          lines.add('${pad}longpress ${p['x'] ?? 0} ${p['y'] ?? 0} ${p['durationMs'] ?? 1000}');
           break;
         case 'scroll':
           lines.add('${pad}scroll ${p['dx'] ?? 0} ${p['dy'] ?? 0}');
@@ -112,14 +100,105 @@ class ScriptEngine {
           _formatCommands(_blockBody(p), indent + 1, lines);
           lines.add('${pad}end');
           break;
+        case 'if_block':
+          _formatIf(cmd, indent, lines, keyword: 'if');
+          break;
+        case 'while_block':
+          lines.add('${pad}while ${_conditionText(p)}');
+          _formatCommands(_blockBody(p), indent + 1, lines);
+          lines.add('${pad}end');
+          break;
+        case 'wait_until':
+          final extras = <String>[
+            if (p['timeoutMs'] != null && _int(p['timeoutMs'], 10000) != 10000)
+              'timeout ${p['timeoutMs']}',
+            if (p['intervalMs'] != null && _int(p['intervalMs'], 200) != 200)
+              'interval ${p['intervalMs']}',
+          ];
+          lines.add([
+            '${pad}wait_until ${_conditionText(p)}',
+            ...extras,
+          ].join(' '));
+          break;
+        case 'break':
+          lines.add('${pad}break');
+          break;
+        case 'continue':
+          lines.add('${pad}continue');
+          break;
+        case 'set':
+          lines.add('${pad}set ${p['name'] ?? ''} ${p['value'] ?? ''}');
+          break;
+        case 'add':
+          final delta = p['delta'] ?? 1;
+          final text = delta is num && delta == delta.roundToDouble()
+              ? '${delta.toInt()}'
+              : '$delta';
+          lines.add('${pad}add ${p['name'] ?? ''} $text');
+          break;
+        case 'log':
+          lines.add('${pad}log ${p['message'] ?? ''}');
+          break;
         case 'start_clicker':
           lines.add('${pad}start_clicker');
           break;
         case 'stop_clicker':
           lines.add('${pad}stop_clicker');
           break;
+        case 'play_macro':
+          lines.add('${pad}play_macro ${p['target'] ?? ''}');
+          break;
+        case 'play_script':
+          lines.add('${pad}play_script ${p['target'] ?? ''}');
+          break;
+        case 'stop_all':
+          lines.add('${pad}stop_all');
+          break;
       }
     }
+  }
+
+  static void _formatIf(
+    ScriptCommand cmd,
+    int indent,
+    List<String> lines, {
+    required String keyword,
+    bool terminalEnd = true,
+  }) {
+    final pad = '  ' * indent;
+    final p = cmd.params;
+    lines.add('$pad$keyword ${_conditionText(p)}');
+    _formatCommands(_blockBody(p), indent + 1, lines);
+    final alt = _altBody(p);
+    if (alt.length == 1 && alt.first.action == 'if_block') {
+      _formatIf(alt.first, indent, lines,
+          keyword: 'elseif', terminalEnd: false);
+    } else if (alt.isNotEmpty) {
+      lines.add('${pad}else');
+      _formatCommands(alt, indent + 1, lines);
+    }
+    if (terminalEnd) lines.add('${pad}end');
+  }
+
+  static String _conditionText(Map<String, dynamic> params) {
+    final raw = params['condition'];
+    if (raw is! Map) return '';
+    return ScriptCondition.fromJson(raw.cast<String, dynamic>()).format();
+  }
+
+  static int _int(Object? value, [int fallback = 0]) {
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? fallback;
+    return fallback;
+  }
+
+  static List<ScriptCommand> _altBody(Map<String, dynamic> p) {
+    final body = p['altBody'];
+    if (body is! List) return const [];
+    return body
+        .whereType<Map>()
+        .map((e) => ScriptCommand.fromJson(e.cast<String, dynamic>()))
+        .toList();
   }
 
   static List<ScriptCommand> _blockBody(Map<String, dynamic> p) {
@@ -131,21 +210,20 @@ class ScriptEngine {
         .toList();
   }
 
-  static const int _maxRepeatCount = 10000;
-
-  static const int _maxRepeatDepth = 8;
-
-  static const int _maxSteps = 200000;
-
   static List<ScriptCommand> parseScript(String text) {
     final root = <ScriptCommand>[];
-    final stack = <_RepeatFrame>[];
+    final stack = <_BlockFrame>[];
 
     void emit(ScriptCommand cmd) {
       if (stack.isEmpty) {
         root.add(cmd);
       } else {
-        stack.last.body.add(cmd);
+        final frame = stack.last;
+        if (frame.kind == 'if') {
+          frame.branches.last.body.add(cmd);
+        } else {
+          frame.body.add(cmd);
+        }
       }
     }
 
@@ -159,10 +237,20 @@ class ScriptEngine {
       if (action == 'end') {
         if (stack.isNotEmpty) {
           final frame = stack.removeLast();
-          emit(ScriptCommand('repeat_block', {
-            'count': frame.count,
-            'body': frame.body.map((c) => c.toJson()).toList(),
-          }));
+          if (frame.kind == 'repeat') {
+            emit(ScriptCommand('repeat_block', {
+              'count': frame.count,
+              'body': frame.body.map((c) => c.toJson()).toList(),
+            }));
+          } else if (frame.kind == 'while') {
+            emit(ScriptCommand('while_block', {
+              if (frame.condition != null) 'condition': frame.condition,
+              'body': frame.body.map((c) => c.toJson()).toList(),
+            }));
+          } else {
+            final built = _buildIf(frame);
+            if (built != null) emit(built);
+          }
         }
         continue;
       }
@@ -170,7 +258,28 @@ class ScriptEngine {
       switch (action) {
         case 'click':
           if (parts.length >= 3) {
+            final extras = parts.length > 4 ? parts.sublist(4) : const <String>[];
+            int? holdMs;
+            for (final extra in extras) {
+              final parsed = int.tryParse(extra);
+              if (parsed != null && parsed > 0) {
+                holdMs = parsed;
+                break;
+              }
+            }
             emit(ScriptCommand('click', {
+              'x': int.tryParse(parts[1]) ?? 0,
+              'y': int.tryParse(parts[2]) ?? 0,
+              'button': parts.length > 3 ? parts[3] : 'left',
+              if (holdMs != null) 'holdMs': holdMs,
+              if (extras.contains('double')) 'doubleClick': true,
+            }));
+          }
+          break;
+        case 'mousedown':
+        case 'mouseup':
+          if (parts.length >= 3) {
+            emit(ScriptCommand(action, {
               'x': int.tryParse(parts[1]) ?? 0,
               'y': int.tryParse(parts[2]) ?? 0,
               'button': parts.length > 3 ? parts[3] : 'left',
@@ -178,8 +287,10 @@ class ScriptEngine {
           }
           break;
         case 'key':
+        case 'keydown':
+        case 'keyup':
           if (parts.length >= 2) {
-            emit(ScriptCommand('key', {'key': parts[1]}));
+            emit(ScriptCommand(action, {'key': parts[1]}));
           }
           break;
         case 'delay':
@@ -195,6 +306,36 @@ class ScriptEngine {
             }));
           }
           break;
+        case 'moveby':
+          if (parts.length >= 3) {
+            emit(ScriptCommand('moveby', {
+              'dx': int.tryParse(parts[1]) ?? 0,
+              'dy': int.tryParse(parts[2]) ?? 0,
+            }));
+          }
+          break;
+        case 'drag':
+        case 'swipe':
+          if (parts.length >= 5) {
+            final fallback = action == 'drag' ? 300 : 200;
+            emit(ScriptCommand(action, {
+              'x': int.tryParse(parts[1]) ?? 0,
+              'y': int.tryParse(parts[2]) ?? 0,
+              'endX': int.tryParse(parts[3]) ?? 0,
+              'endY': int.tryParse(parts[4]) ?? 0,
+              'durationMs': parts.length > 5 ? int.tryParse(parts[5]) ?? fallback : fallback,
+            }));
+          }
+          break;
+        case 'longpress':
+          if (parts.length >= 3) {
+            emit(ScriptCommand('longpress', {
+              'x': int.tryParse(parts[1]) ?? 0,
+              'y': int.tryParse(parts[2]) ?? 0,
+              'durationMs': parts.length > 3 ? int.tryParse(parts[3]) ?? 1000 : 1000,
+            }));
+          }
+          break;
         case 'scroll':
           if (parts.length >= 3) {
             emit(ScriptCommand('scroll', {
@@ -204,19 +345,103 @@ class ScriptEngine {
           }
           break;
         case 'type':
-          final text = parts.length > 2 ? parts.sublist(1, parts.length - 1).join(' ') : '';
-          final delay = parts.length > 2 ? int.tryParse(parts.last) ?? 30 : 30;
-          emit(ScriptCommand('type', {'text': text, 'delayMs': delay}));
+          if (parts.length >= 2) {
+            var delay = 30;
+            var end = parts.length;
+            if (parts.length >= 3) {
+              final parsedDelay = int.tryParse(parts.last);
+              if (parsedDelay != null) {
+                delay = parsedDelay;
+                end = parts.length - 1;
+              }
+            }
+            emit(ScriptCommand('type', {
+              'text': parts.sublist(1, end).join(' '),
+              'delayMs': delay,
+            }));
+          }
           break;
         case 'repeat':
           if (parts.length >= 2) {
-            final count = (int.tryParse(parts[1]) ?? 1).clamp(1, _maxRepeatCount);
+            final count = (int.tryParse(parts[1]) ?? 1).clamp(1, maxRepeatCount);
             if (stack.length >= _maxRepeatDepth) {
               emit(ScriptCommand('repeat', {'count': count}));
             } else {
-              stack.add(_RepeatFrame(count));
+              final frame = _BlockFrame('repeat', count: count);
+              stack.add(frame);
             }
           }
+          break;
+        case 'if':
+        case 'while':
+          final parsed = ScriptCondition.parse(parts, 1);
+          if (parsed == null || stack.length >= _maxRepeatDepth) break;
+          if (action == 'if') {
+            final frame = _BlockFrame('if');
+            frame.branches.add(_IfBranch(parsed.$1.toJson()));
+            stack.add(frame);
+          } else {
+            stack.add(_BlockFrame('while', condition: parsed.$1.toJson()));
+          }
+          break;
+        case 'elseif':
+          if (stack.isEmpty || stack.last.kind != 'if') break;
+          final parsed = ScriptCondition.parse(parts, 1);
+          if (parsed == null) break;
+          stack.last.branches.add(_IfBranch(parsed.$1.toJson()));
+          break;
+        case 'else':
+          if (stack.isNotEmpty && stack.last.kind == 'if') {
+            stack.last.branches.add(_IfBranch(null));
+          }
+          break;
+        case 'wait_until':
+          final parsed =
+              ScriptCondition.parse(parts, 1, stopAt: {'timeout', 'interval'});
+          if (parsed == null) break;
+          var timeoutMs = 10000;
+          var intervalMs = 200;
+          for (var i = parsed.$2; i + 1 < parts.length; i += 2) {
+            final key = parts[i].toLowerCase();
+            if (key == 'timeout') {
+              timeoutMs = int.tryParse(parts[i + 1]) ?? timeoutMs;
+            } else if (key == 'interval') {
+              intervalMs = int.tryParse(parts[i + 1]) ?? intervalMs;
+            }
+          }
+          emit(ScriptCommand('wait_until', {
+            'condition': parsed.$1.toJson(),
+            'timeoutMs': timeoutMs,
+            'intervalMs': intervalMs,
+          }));
+          break;
+        case 'break':
+          emit(const ScriptCommand('break', {}));
+          break;
+        case 'continue':
+          emit(const ScriptCommand('continue', {}));
+          break;
+        case 'set':
+          if (parts.length >= 2) {
+            emit(ScriptCommand('set', {
+              'name': parts[1],
+              'value': parts.length > 2 ? parts.sublist(2).join(' ') : '',
+            }));
+          }
+          break;
+        case 'add':
+          if (parts.length >= 2) {
+            final raw = parts.length > 2 ? parts[2] : '1';
+            emit(ScriptCommand('add', {
+              'name': parts[1],
+              'delta': double.tryParse(raw) ?? raw,
+            }));
+          }
+          break;
+        case 'log':
+          emit(ScriptCommand('log', {
+            'message': parts.length > 1 ? parts.sublist(1).join(' ') : '',
+          }));
           break;
         case 'start_clicker':
           emit(const ScriptCommand('start_clicker', {}));
@@ -224,152 +449,107 @@ class ScriptEngine {
         case 'stop_clicker':
           emit(const ScriptCommand('stop_clicker', {}));
           break;
+        case 'stop_all':
+          emit(const ScriptCommand('stop_all', {}));
+          break;
+        case 'play_macro':
+        case 'play_script':
+          if (parts.length >= 2) {
+            emit(ScriptCommand(action, {'target': parts.sublist(1).join(' ')}));
+          }
+          break;
       }
     }
 
     while (stack.isNotEmpty) {
       final frame = stack.removeLast();
-      emit(ScriptCommand('repeat', {'count': frame.count}));
-      for (final cmd in frame.body) {
-        emit(cmd);
+      if (frame.kind == 'repeat') {
+        emit(ScriptCommand('repeat', {'count': frame.count}));
+        for (final cmd in frame.body) {
+          emit(cmd);
+        }
+      } else if (frame.kind == 'while') {
+        emit(ScriptCommand('while_block', {
+          if (frame.condition != null) 'condition': frame.condition,
+          'body': frame.body.map((c) => c.toJson()).toList(),
+        }));
+      } else {
+        final built = _buildIf(frame);
+        if (built != null) emit(built);
       }
     }
 
     return root;
   }
 
-  Future<void> run(ScriptModel script) async {
-    if (_status == ScriptStatus.running) return;
-    _status = ScriptStatus.running;
-    _currentLine = 0;
-    _steps = 0;
-    onStatusChanged?.call(_status);
-    onLog?.call('脚本 "${script.name}" 开始执行 (${script.commands.length} 条命令)');
-
-    try {
-      await _executeCommands(script.commands);
-    } catch (e) {
-      onError?.call('脚本执行出错: $e');
-    }
-
-    _status = ScriptStatus.idle;
-    _currentLine = 0;
-    onStatusChanged?.call(_status);
-    onLog?.call('脚本执行完成');
-  }
-
-  Future<void> _executeCommands(List<ScriptCommand> commands) async {
-    int i = 0;
-    while (i < commands.length && _status != ScriptStatus.idle) {
-      if (_status == ScriptStatus.paused) {
-        _pauseCompleter = Completer<void>();
-        await _pauseCompleter!.future;
-        _pauseCompleter = null;
-        if (_status == ScriptStatus.idle) return;
+  static ScriptCommand? _buildIf(_BlockFrame frame) {
+    if (frame.branches.isEmpty) return null;
+    List<ScriptCommand>? tail;
+    for (var i = frame.branches.length - 1; i >= 0; i--) {
+      final branch = frame.branches[i];
+      if (branch.condition == null) {
+        tail = branch.body;
+      } else {
+        tail = [
+          ScriptCommand('if_block', {
+            'condition': branch.condition,
+            'body': branch.body.map((c) => c.toJson()).toList(),
+            if (tail != null && tail.isNotEmpty)
+              'altBody': tail.map((c) => c.toJson()).toList(),
+          }),
+        ];
       }
-
-      final cmd = commands[i];
-      _currentLine = i;
-      onProgress?.call(i, commands.length);
-
-      await _executeCommand(cmd);
-      i++;
     }
+    return tail != null && tail.isNotEmpty ? tail.first : null;
   }
 
-  Future<void> _executeCommand(ScriptCommand cmd) async {
-    _steps++;
-    if (_steps > _maxSteps) {
-      throw StateError('脚本执行步数超过上限');
-    }
-    switch (cmd.action) {
-      case 'click':
-        await doClick?.call(
-          cmd.params['x'] as int? ?? 0,
-          cmd.params['y'] as int? ?? 0,
-          cmd.params['button'] as String? ?? 'left',
-        );
-        break;
-      case 'key':
-        final key = cmd.params['key'] as String? ?? 'enter';
-        await doKeyPress?.call(key);
-        await Future.delayed(const Duration(milliseconds: 30));
-        await doKeyRelease?.call(key);
-        break;
-      case 'delay':
-        final ms = cmd.params['ms'] as int? ?? 100;
-        await Future.delayed(Duration(milliseconds: ms));
-        break;
-      case 'move':
-        await doMove?.call(
-          cmd.params['x'] as int? ?? 0,
-          cmd.params['y'] as int? ?? 0,
-        );
-        break;
-      case 'scroll':
-        await doScroll?.call(
-          (cmd.params['dx'] as num?)?.toDouble() ?? 0,
-          (cmd.params['dy'] as num?)?.toDouble() ?? 0,
-        );
-        break;
-      case 'type':
-        await doType?.call(
-          cmd.params['text'] as String? ?? '',
-          cmd.params['delayMs'] as int? ?? 30,
-        );
-        break;
-      case 'repeat':
-        final count = cmd.params['count'] as int? ?? 1;
-        for (int r = 0; r < count && _status == ScriptStatus.running; r++) {
-          await Future.delayed(const Duration(milliseconds: 50));
-        }
-        break;
-      case 'repeat_block':
-        final count =
-            (cmd.params['count'] as int? ?? 1).clamp(1, _maxRepeatCount);
-        final body = _blockBody(cmd.params);
-        for (int r = 0; r < count && _status == ScriptStatus.running; r++) {
-          await _executeCommands(body);
-        }
-        break;
-      case 'start_clicker':
-        await doStartClicker?.call();
-        break;
-      case 'stop_clicker':
-        await doStopClicker?.call();
-        break;
-    }
+  Future<void> run(ScriptModel script) async {
+    if (_executor.isRunning) return;
+
+    final program = AutomationProgram(
+      label: '脚本 "${script.name}"',
+      kind: 'script',
+      actions: AutomationCompiler.fromScript(script),
+      config: script.config,
+    );
+
+    _executor.onStatusChanged = (status) {
+      onStatusChanged?.call(switch (status) {
+        ExecutionStatus.running => ScriptStatus.running,
+        ExecutionStatus.paused => ScriptStatus.paused,
+        ExecutionStatus.idle => ScriptStatus.idle,
+      });
+    };
+    _executor.onProgress = (index, total) => onProgress?.call(index, total);
+    _executor.onLog = (message) => onLog?.call(message);
+    _executor.onError = (message) => onError?.call(message);
+
+    onLog?.call('脚本 "${script.name}" 开始执行（${script.commands.length} 条命令）');
+    await _executor.run(program);
   }
 
-  void pause() {
-    if (_status == ScriptStatus.running) {
-      _status = ScriptStatus.paused;
-      onStatusChanged?.call(_status);
-    }
-  }
+  void pause() => _executor.pause();
 
-  void resume() {
-    if (_status == ScriptStatus.paused) {
-      _status = ScriptStatus.running;
-      onStatusChanged?.call(_status);
-      _pauseCompleter?.complete();
-    }
-  }
+  void resume() => _executor.resume();
 
-  void stop() {
-    _status = ScriptStatus.idle;
-    _pauseCompleter?.complete();
-    onStatusChanged?.call(_status);
-  }
+  void stop() => _executor.stop();
 
-  void dispose() {
-    stop();
-  }
+  void dispose() {}
 }
 
-class _RepeatFrame {
+class _BlockFrame {
+  final String kind;
   final int count;
+  final Map<String, dynamic>? condition;
+  final List<ScriptCommand> body = [];
+  final List<_IfBranch> branches = [];
+
+  _BlockFrame(this.kind, {this.count = 1, this.condition});
+}
+
+class _IfBranch {
+  final Map<String, dynamic>? condition;
   final List<ScriptCommand> body = [];
 
-  _RepeatFrame(this.count);
+  _IfBranch(this.condition);
 }

@@ -87,9 +87,7 @@ class _FloatingWindowState extends State<FloatingWindow> with WindowListener, Si
     final display = ui.PlatformDispatcher.instance.displays.firstOrNull;
     if (display == null) return;
     final screenWidth = display.size.width / display.devicePixelRatio;
-    final screenHeight = display.size.height / display.devicePixelRatio;
     final winW = screen.width;
-    final winH = screen.height;
 
     Edge? nearEdge;
     if (pos.dx <= _kEdgeHideThreshold) {
@@ -178,7 +176,6 @@ class _FloatingWindowState extends State<FloatingWindow> with WindowListener, Si
       final display = ui.PlatformDispatcher.instance.displays.firstOrNull;
       if (display == null) return;
       final sw = display.size.width / display.devicePixelRatio;
-      final sh = display.size.height / display.devicePixelRatio;
 
       Edge? nearEdge;
       if (pos.dx <= _kEdgeHideThreshold) {
@@ -201,12 +198,12 @@ class _FloatingWindowState extends State<FloatingWindow> with WindowListener, Si
     final isRunning = state.isClickerRunning;
     final accent = state.accentColor;
 
-    final bgColor = isDark ? const Color(0xFF1E1E36) : const Color(0xFFFAFAFF);
-    final surfaceColor = isDark ? const Color(0xFF252544) : const Color(0xFFF0F0FA);
-    final borderColor = isDark ? const Color(0xFF3A3A5A) : const Color(0xFFE0E0EE);
-    final textPrimary = isDark ? const Color(0xFFD0D0F0) : const Color(0xFF4A4A70);
-    final textSecondary = isDark ? const Color(0xFFB0B0D0) : const Color(0xFF5A5A70);
-    final textMuted = isDark ? const Color(0xFF8080A0) : const Color(0xFF8A8AA0);
+    final bgColor = FluentTheme.of(context).resources.solidBackgroundFillColorBase;
+    final surfaceColor = FluentTheme.of(context).resources.cardBackgroundFillColorDefault;
+    final borderColor = FluentTheme.of(context).resources.cardStrokeColorDefault;
+    final textPrimary = FluentTheme.of(context).resources.textFillColorPrimary;
+    final textSecondary = FluentTheme.of(context).resources.textFillColorSecondary;
+    final textMuted = FluentTheme.of(context).resources.textFillColorTertiary;
 
     return MouseRegion(
       onEnter: (_) {
@@ -249,10 +246,10 @@ class _FloatingWindowState extends State<FloatingWindow> with WindowListener, Si
                       Container(
                         width: 6, height: 6,
                         decoration: BoxDecoration(
-                          color: isRunning ? const Color(0xFF4CAF50) : accent,
+                          color: isRunning ? FluentTheme.of(context).resources.systemFillColorSuccess : accent,
                           shape: BoxShape.circle,
                           boxShadow: isRunning ? [
-                            BoxShadow(color: const Color(0xFF4CAF50).withValues(alpha: 0.5), blurRadius: 4)
+                            BoxShadow(color: FluentTheme.of(context).resources.systemFillColorSuccess.withValues(alpha: 0.5), blurRadius: 4)
                           ] : null,
                         ),
                       ),
@@ -317,7 +314,7 @@ class _FloatingWindowState extends State<FloatingWindow> with WindowListener, Si
                           child: FilledButton(
                             style: ButtonStyle(
                               backgroundColor: WidgetStateProperty.resolveWith((_) =>
-                                isRunning ? const Color(0xFFE53935) : accent),
+                                isRunning ? FluentTheme.of(context).resources.systemFillColorCritical : accent),
                               shape: WidgetStateProperty.all(RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
                               padding: WidgetStateProperty.all(EdgeInsets.zero),
                             ),
@@ -337,7 +334,7 @@ class _FloatingWindowState extends State<FloatingWindow> with WindowListener, Si
                           width: 28, height: 28,
                           child: FilledButton(
                             style: ButtonStyle(
-                              backgroundColor: WidgetStateProperty.all(const Color(0xFFFF5722).withValues(alpha: 0.15)),
+                              backgroundColor: WidgetStateProperty.all(FluentTheme.of(context).resources.systemFillColorCaution.withValues(alpha: 0.15)),
                               shape: WidgetStateProperty.all(RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
                               padding: WidgetStateProperty.all(EdgeInsets.zero),
                             ),
@@ -345,7 +342,7 @@ class _FloatingWindowState extends State<FloatingWindow> with WindowListener, Si
                               state.stopClicker();
                               AppState.broadcastEmergencyStop();
                             },
-                            child: const Icon(FluentIcons.warning, size: 12, color: Color(0xFFFF5722)),
+                            child: Icon(FluentIcons.warning, size: 12, color: FluentTheme.of(context).resources.systemFillColorCaution),
                           ),
                         ),
                         const Spacer(),
@@ -366,26 +363,27 @@ class _FloatingWindowState extends State<FloatingWindow> with WindowListener, Si
                         Text('间隔', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: textSecondary,
                           fontFamily: 'Segoe UI Variable, Segoe UI, Microsoft YaHei UI')),
                         const SizedBox(width: 4),
-                        Expanded(
-                          child: _SimpleSlider(
-                            value: config.intervalMs.toDouble().clamp(1.0, 5000.0),
-                            min: 1.0, max: 5000.0,
+                        SizedBox(
+                          width: 56,
+                          child: _IntervalBox(
+                            value: config.intervalMs.round(),
+                            textColor: textPrimary,
+                            borderColor: borderColor,
+                            fillColor: isDark ? const Color(0xFF1E1E36) : const Color(0xFFFAFAFF),
                             accent: accent,
-                            onChanged: (v) => state.setClickerConfig(config.copyWith(intervalMs: v)),
+                            onChanged: (v) => state.setClickerConfig(config.copyWith(intervalMs: v.toDouble())),
                           ),
                         ),
-                        SizedBox(width: 42, child: Text(
-                          config.intervalMs >= 1000 ? '${(config.intervalMs / 1000).toStringAsFixed(1)}s' : '${config.intervalMs}ms',
-                          style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: textPrimary,
-                            fontFamily: 'Segoe UI Variable, Segoe UI, Microsoft YaHei UI'),
-                          textAlign: TextAlign.right,
-                        )),
+                        const SizedBox(width: 4),
+                        Text('ms', style: TextStyle(fontSize: 9, color: textSecondary,
+                          fontFamily: 'Segoe UI Variable, Segoe UI, Microsoft YaHei UI')),
+                        const Spacer(),
                       ],
                     ),
 
                     SizeTransition(
                       sizeFactor: _animCtrl,
-                      axisAlignment: -1.0,
+                      alignment: Alignment.topCenter,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -533,7 +531,7 @@ class _FloatingWindowState extends State<FloatingWindow> with WindowListener, Si
           width: 22, height: 22,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(4),
-            color: active ? (isDark ? const Color(0xFF404060) : const Color(0xFFE0E0F0)) : Colors.transparent,
+            color: active ? (FluentTheme.of(context).resources.controlFillColorSecondary) : Colors.transparent,
           ),
           child: Icon(icon, size: 9,
             color: active ? FluentTheme.of(context).accentColor : textMuted),
@@ -551,16 +549,16 @@ class _FloatingWindowState extends State<FloatingWindow> with WindowListener, Si
           duration: const Duration(milliseconds: 120),
           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
           decoration: BoxDecoration(
-            color: active ? accent.withValues(alpha: 0.15) : (isDark ? const Color(0xFF2A2A48) : const Color(0xFFF0F0FA)),
+            color: active ? accent.withValues(alpha: 0.15) : (FluentTheme.of(context).resources.controlFillColorDefault),
             borderRadius: BorderRadius.circular(5),
             border: Border.all(
-              color: active ? accent : (isDark ? const Color(0xFF3A3A5A) : const Color(0xFFD0D0E0)),
+              color: active ? accent : (FluentTheme.of(context).resources.controlStrokeColorDefault),
               width: active ? 1.2 : 0.8,
             ),
           ),
           child: Text(label, style: TextStyle(
             fontSize: 10, fontWeight: active ? FontWeight.w700 : FontWeight.normal,
-            color: active ? accent : (isDark ? const Color(0xFFB0B0D0) : const Color(0xFF6A6A80)),
+            color: active ? accent : (FluentTheme.of(context).resources.textFillColorSecondary),
             fontFamily: 'Segoe UI Variable, Segoe UI, Microsoft YaHei UI',
           )),
         ),
@@ -574,9 +572,9 @@ class _FloatingWindowState extends State<FloatingWindow> with WindowListener, Si
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF2A2A48) : const Color(0xFFF0F0FA),
+          color: FluentTheme.of(context).resources.controlFillColorDefault,
           borderRadius: BorderRadius.circular(5),
-          border: Border.all(color: isDark ? const Color(0xFF3A3A5A) : const Color(0xFFD0D0E0)),
+          border: Border.all(color: FluentTheme.of(context).resources.controlStrokeColorDefault),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -586,7 +584,7 @@ class _FloatingWindowState extends State<FloatingWindow> with WindowListener, Si
               fontFamily: 'Segoe UI Variable, Segoe UI, Microsoft YaHei UI',
             )),
             const SizedBox(width: 2),
-            Icon(FluentIcons.chevron_down, size: 8, color: isDark ? const Color(0xFF8080A0) : const Color(0xFF8A8AA0)),
+            Icon(FluentIcons.chevron_down, size: 8, color: FluentTheme.of(context).resources.textFillColorTertiary),
           ],
         ),
       ),
@@ -614,87 +612,87 @@ class _FloatingWindowState extends State<FloatingWindow> with WindowListener, Si
 
 enum Edge { left, right, top }
 
-class _SimpleSlider extends StatefulWidget {
-  final double value;
-  final double min;
-  final double max;
+class _IntervalBox extends StatefulWidget {
+  final int value;
+  final Color textColor;
+  final Color borderColor;
+  final Color fillColor;
   final Color accent;
-  final ValueChanged<double> onChanged;
+  final ValueChanged<int> onChanged;
 
-  const _SimpleSlider({
+  const _IntervalBox({
     required this.value,
-    required this.min,
-    required this.max,
+    required this.textColor,
+    required this.borderColor,
+    required this.fillColor,
     required this.accent,
     required this.onChanged,
   });
 
   @override
-  State<_SimpleSlider> createState() => _SimpleSliderState();
+  State<_IntervalBox> createState() => _IntervalBoxState();
 }
 
-class _SimpleSliderState extends State<_SimpleSlider> {
-  double? _dragValue;
-  bool _dragging = false;
+class _IntervalBoxState extends State<_IntervalBox> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.value.toString());
+  final FocusNode _focusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(() {
+      if (!_focusNode.hasFocus) _commit();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _IntervalBox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_focusNode.hasFocus && widget.value != oldWidget.value) {
+      _controller.text = widget.value.toString();
+    }
+  }
+
+  void _commit() {
+    final parsed = int.tryParse(_controller.text.trim()) ?? widget.value;
+    final clamped = parsed.clamp(1, 600000);
+    _controller.text = clamped.toString();
+    if (clamped != widget.value) widget.onChanged(clamped);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final v = _dragging ? _dragValue! : widget.value;
-    final t = ((v - widget.min) / (widget.max - widget.min)).clamp(0.0, 1.0);
-    final isDark = FluentTheme.of(context).brightness == Brightness.dark;
-    final trackColor = isDark ? const Color(0xFF3A3A5A) : const Color(0xFFD0D0E0);
-
     return GestureDetector(
-      onHorizontalDragStart: (_) => setState(() { _dragging = true; }),
-      onHorizontalDragUpdate: (details) {
-        final box = context.findRenderObject() as RenderBox;
-        final localX = details.localPosition.dx;
-        final ratio = (localX / box.size.width).clamp(0.0, 1.0);
-        final newValue = widget.min + ratio * (widget.max - widget.min);
-        setState(() => _dragValue = newValue);
-        widget.onChanged(newValue);
-      },
-      onHorizontalDragEnd: (_) => setState(() { _dragging = false; _dragValue = null; }),
+      onTap: () => _focusNode.requestFocus(),
       child: Container(
         height: 20,
         alignment: Alignment.center,
-        child: CustomPaint(
-          size: const Size(double.infinity, 20),
-          painter: _SliderPainter(t: t, trackColor: trackColor, activeColor: widget.accent),
+        decoration: BoxDecoration(
+          color: widget.fillColor,
+          border: Border.all(color: widget.borderColor, width: 0.8),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: EditableText(
+          controller: _controller,
+          focusNode: _focusNode,
+          style: TextStyle(fontSize: 10, color: widget.textColor,
+            fontFamily: 'Segoe UI Variable, Segoe UI, Microsoft YaHei UI'),
+          textAlign: TextAlign.center,
+          cursorColor: widget.accent,
+          backgroundCursorColor: widget.borderColor,
+          onSubmitted: (_) => _commit(),
         ),
       ),
     );
   }
-}
-
-class _SliderPainter extends CustomPainter {
-  final double t;
-  final Color trackColor;
-  final Color activeColor;
-
-  _SliderPainter({required this.t, required this.trackColor, required this.activeColor});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cy = size.height / 2;
-    const trackR = Radius.circular(2);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromPoints(Offset(0, cy - 2), Offset(size.width, cy + 2)), trackR),
-      Paint()..color = trackColor,
-    );
-    if (t > 0) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromPoints(Offset(0, cy - 2), Offset(size.width * t, cy + 2)), trackR),
-        Paint()..color = activeColor,
-      );
-    }
-    final tx = size.width * t;
-    canvas.drawCircle(Offset(tx, cy), 6, Paint()..color = activeColor);
-    canvas.drawCircle(Offset(tx, cy), 3, Paint()..color = Colors.white);
-  }
-
-  @override
-  bool shouldRepaint(covariant _SliderPainter old) => old.t != t;
 }
 
 class _KeyPickerOverlay extends StatefulWidget {

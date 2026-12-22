@@ -450,6 +450,7 @@ class WindowsInput extends PlatformInput {
     final vk = _vk[resolved.toLowerCase()] ??
         (resolved.length == 1 ? resolved.toUpperCase().codeUnitAt(0) : null);
     if (vk == null) return;
+    if (await _postBackgroundKey(vk, true)) return;
     _sendKey(vk, const KEYBD_EVENT_FLAGS(0));
   }
 
@@ -463,7 +464,19 @@ class WindowsInput extends PlatformInput {
     final vk = _vk[resolved.toLowerCase()] ??
         (resolved.length == 1 ? resolved.toUpperCase().codeUnitAt(0) : null);
     if (vk == null) return;
+    if (await _postBackgroundKey(vk, false)) return;
     _sendKey(vk, const KEYBD_EVENT_FLAGS(KEYEVENTF_KEYUP));
+  }
+
+  Future<bool> _postBackgroundKey(int vk, bool down) async {
+    if (!_backgroundMode || _backgroundHwnd == 0) return false;
+    try {
+      final ok = await _platformChannel
+          .invokeMethod<bool>('backgroundKey', [_backgroundHwnd, vk, down]);
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _mouseAlias(String spec, {required bool down}) async {
@@ -485,6 +498,13 @@ class WindowsInput extends PlatformInput {
 
   @override
   Future<void> keyType(String text, {int delayMs = 30}) async {
+    if (_backgroundMode && _backgroundHwnd != 0) {
+      try {
+        final ok = await _platformChannel
+            .invokeMethod<bool>('backgroundType', [_backgroundHwnd, text]);
+        if (ok ?? false) return;
+      } catch (_) {}
+    }
     await _pasteText(text);
   }
 
@@ -510,20 +530,6 @@ class WindowsInput extends PlatformInput {
         await Clipboard.setData(ClipboardData(text: savedClip));
       }
     } catch (_) {}
-  }
-
-  void _releaseModifiers() {
-    const modifiers = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN];
-    final p = calloc<INPUT>();
-    p.ref.type = INPUT_KEYBOARD;
-    p.ref.ki.dwFlags = KEYEVENTF_KEYUP;
-    for (final vk in modifiers) {
-      if (GetAsyncKeyState(vk) & 0x8000 != 0) {
-        p.ref.ki.wVk = VIRTUAL_KEY(vk);
-        SendInput(1, p, sizeOf<INPUT>());
-      }
-    }
-    calloc.free(p);
   }
 
   void _sendKey(int vk, KEYBD_EVENT_FLAGS flags) {

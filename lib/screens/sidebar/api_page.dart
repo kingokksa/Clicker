@@ -96,7 +96,7 @@ class _ApiPageState extends State<ApiPage> {
         ]),
         const SizedBox(height: 6),
         _subtitle(context,
-            '把连点、宏、视觉识别、定时任务、配置档案、脚本六类能力暴露给外部程序与 AI。AI 走 MCP，普通脚本走 REST。'),
+            '把连点、自动化、视觉识别、定时任务、配置档案五类能力暴露给外部程序与 AI。AI 走 MCP，普通脚本走 REST。'),
         const SizedBox(height: 16),
         _card('服务', FluentIcons.play, _buildServer(state, enabled, running, port)),
         const SizedBox(height: 12),
@@ -288,13 +288,12 @@ class _ApiPageState extends State<ApiPage> {
   }
 
   Widget _subtitle(BuildContext context, String text) {
-    final isDark = FluentTheme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Text(text,
           style: TextStyle(
               fontSize: 11,
-              color: isDark ? const Color(0xFF9090B0) : const Color(0xFF8A8A9A))),
+              color: FluentTheme.of(context).resources.textFillColorSecondary)),
     );
   }
 }

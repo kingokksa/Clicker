@@ -51,8 +51,8 @@ class _ClickerAppState extends State<ClickerApp> {
               fontFamily: 'Segoe UI Variable, Segoe UI, Microsoft YaHei UI, PingFang SC, sans-serif',
               scaffoldBackgroundColor: const Color(0xFFF8F8FC),
               cardColor: Colors.white,
-              navigationPaneTheme: NavigationPaneThemeData(
-                backgroundColor: const Color(0xFFF2F2FA),
+              navigationPaneTheme: const NavigationPaneThemeData(
+                backgroundColor: Color(0xFFF2F2FA),
               ),
             ),
             darkTheme: FluentThemeData(
@@ -62,8 +62,8 @@ class _ClickerAppState extends State<ClickerApp> {
               fontFamily: 'Segoe UI Variable, Segoe UI, Microsoft YaHei UI, PingFang SC, sans-serif',
               scaffoldBackgroundColor: const Color(0xFF16162A),
               cardColor: const Color(0xFF22223A),
-              navigationPaneTheme: NavigationPaneThemeData(
-                backgroundColor: const Color(0xFF16162A),
+              navigationPaneTheme: const NavigationPaneThemeData(
+                backgroundColor: Color(0xFF16162A),
               ),
             ),
             themeMode: isDark ? ThemeMode.dark : ThemeMode.light,

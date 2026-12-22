@@ -2,8 +2,10 @@ import 'dart:io';
 import 'dart:ui' show Color;
 
 import '../../models/clicker_config.dart';
+import '../../models/execution_config.dart';
 import '../../models/macro_model.dart';
 import '../app_state.dart';
+import '../automation_compiler.dart';
 import '../script_engine.dart';
 import '../vision_plugin.dart';
 import '../vision_plugin_manager.dart';
@@ -29,7 +31,7 @@ ApiActionRegistry buildApiRegistry(AppState state) {
       name: 'system_status',
       group: 'system',
       summary: '获取软件整体运行状态',
-      description: '返回连点器、宏、脚本的运行状态、点击计数、平台与屏幕尺寸。'
+      description: '返回连点器、自动化的运行状态、点击计数、平台与屏幕尺寸。'
           '用于判断当前是否正在连点或录制，避免重复启动。',
       readOnly: true,
       handler: (args) async {
@@ -51,7 +53,7 @@ ApiActionRegistry buildApiRegistry(AppState state) {
             'recordingEventCount': state.recordingEventCount,
           },
           'script': {'status': state.scriptStatus.name},
-          'macroCount': state.macros.length,
+          'automationCount': state.automations.length,
           'scheduleCount': state.clickerConfig.schedules.length,
         };
       },
@@ -301,179 +303,182 @@ List<ApiAction> _macroActions(AppState state) => [
       ApiAction(
         name: 'macro_list',
         group: 'macro',
-        summary: '列出所有宏',
-        description: '返回全部宏的 id、名称、事件数、总时长、重复次数、速度与启用状态。',
+        summary: '列出所有自动化',
+        description: '返回全部自动化的 id、名称、命令数、重复次数、速度、热键与启用状态。与 script_* 等价，操作同一份自动化数据。',
         readOnly: true,
         handler: (args) async => {
-              'macros': [
-                for (final m in state.macros)
+              'automations': [
+                for (final m in state.automations)
                   {
                     'id': m.id,
                     'name': m.name,
-                    'eventCount': m.events.length,
-                    'totalDurationMs': m.totalDurationMs,
-                    'repeatCount': m.repeatCount,
-                    'speed': m.speed,
+                    'commandCount': m.commands.length,
+                    'repeatCount': m.config.repeatCount,
+                    'speed': m.config.speed,
                     'enabled': m.enabled,
-                    'hotkey': m.hotkey,
+                    'hotkey': m.config.hotkey,
+                    'backgroundMode': m.config.backgroundMode,
                   }
               ],
+              'status': state.scriptStatus.name,
             },
       ),
       ApiAction(
         name: 'macro_get',
         group: 'macro',
-        summary: '读取单个宏的完整定义',
-        description: '按 id 返回宏的全部事件序列，可用于理解或复制已有宏。',
-        inputSchema: objSchema({'id': strField('宏 id')}, const ['id']),
+        summary: '读取单个自动化的完整定义',
+        description: '按 id 返回自动化的全部命令与执行配置，可用于理解或复制已有自动化。',
+        inputSchema: objSchema({'id': strField('自动化 id')}, const ['id']),
         readOnly: true,
         handler: (args) async {
           final id = requireString(args, 'id');
-          final m = _findMacro(state, id);
-          return {'macro': m.toJson()};
+          final m = _findAutomation(state, id);
+          return {
+            'automation': m.toJson(),
+            'text': ScriptEngine.formatScript(m.commands),
+          };
         },
       ),
       ApiAction(
         name: 'macro_create',
         group: 'macro',
-        summary: '创建一个新宏',
-        description: '用事件序列直接创建宏，无需手动录制。'
-            'events 每项形如 {"type":"click","timestampMs":0,"x":100,"y":200}；'
-            'type 可取 mouseDown/mouseUp/click/keyPress/keyRelease/scroll/wait/drag/swipe。',
+        summary: '创建一个新自动化',
+        description: '用脚本文本创建自动化，无需手动录制。指令语法见 script_create。'
+            '也可传 events 事件数组（旧格式），会自动转换成等价命令。',
         inputSchema: objSchema(
           {
-            'name': strField('宏名称'),
-            'events': arrField('事件数组', items: {'type': 'object'}),
+            'name': strField('自动化名称'),
+            'script': strField('脚本文本，每行一条指令'),
+            'events': arrField('事件数组（旧格式，与 script 二选一）', items: {'type': 'object'}),
             'repeatCount': intField('重复次数，0 表示无限', min: 0, def: 1),
             'speed': numField('播放倍速', min: 0.1, max: 10, def: 1.0),
+            'hotkey': strField('触发热键，如 ctrl+shift+1'),
+            'backgroundMode': boolField('后台执行', def: false),
+            'soundEnabled': boolField('音效', def: true),
+            'enabled': boolField('是否启用', def: true),
           },
-          const ['name', 'events'],
+          const ['name'],
         ),
         handler: (args) async {
           final name = requireString(args, 'name');
-          final rawEvents = requireList(args, 'events');
-          if (rawEvents.isEmpty) {
-            throw ApiError.invalidArgument('events 不能为空');
-          }
-          final events = <MacroEvent>[];
-          for (var i = 0; i < rawEvents.length; i++) {
-            final map = asMap(rawEvents[i]);
-            if (map == null) {
-              throw ApiError.invalidArgument('events[$i] 不是对象',
-                  hint: '每项应是 {"type":"click","timestampMs":0,...}');
-            }
-            try {
-              events.add(MacroEvent.fromJson(map));
-            } on StateError {
-              throw ApiError.invalidArgument(
-                  'events[$i].type 取值 "${map['type']}" 不是合法事件类型',
-                  hint: '可选值：${MacroEventType.values.map((e) => e.name).join(' | ')}');
-            }
-          }
-          final macro = MacroModel(
+          final commands = _commandsFromArgs(args);
+          final automation = ScriptModel(
             id: DateTime.now().microsecondsSinceEpoch.toString(),
             name: name,
-            events: events,
-            repeatCount: optionalInt(args, 'repeatCount', 1),
-            speed: optionalDouble(args, 'speed', 1.0),
+            commands: commands,
+            enabled: optionalBool(args, 'enabled', true),
+            config: ExecutionConfig.defaults.copyWith(
+              repeatCount: optionalInt(args, 'repeatCount', 1),
+              speed: optionalDouble(args, 'speed', 1.0),
+              hotkey: asString(args['hotkey']),
+              backgroundMode: optionalBool(args, 'backgroundMode', false),
+              soundEnabled: optionalBool(args, 'soundEnabled', true),
+            ),
           );
-          await state.saveMacroFromBuilder(macro);
-          return {'id': macro.id, 'name': macro.name, 'eventCount': events.length};
+          await state.addAutomation(automation);
+          return {
+            'id': automation.id,
+            'name': automation.name,
+            'commandCount': commands.length,
+          };
         },
       ),
       ApiAction(
         name: 'macro_update',
         group: 'macro',
-        summary: '修改宏的属性',
-        description: '按 id 修改宏的名称、重复次数、速度、启用状态或事件序列。'
+        summary: '修改自动化的属性',
+        description: '按 id 修改自动化的名称、脚本文本、重复次数、速度、热键、后台执行、音效或启用状态。'
             '只传要改的字段。',
         inputSchema: objSchema(
           {
-            'id': strField('宏 id'),
+            'id': strField('自动化 id'),
             'patch': objField(
-                '要修改的字段，可含 name/repeatCount/speed/enabled/events', {}, const [], true),
+                '要修改的字段，可含 name/script/events/repeatCount/speed/hotkey/backgroundMode/soundEnabled/enabled',
+                {}, const [], true),
           },
           const ['id', 'patch'],
         ),
         handler: (args) async {
           final id = requireString(args, 'id');
           final patch = requireMap(args, 'patch');
-          final current = _findMacro(state, id);
+          final current = _findAutomation(state, id);
 
-          List<MacroEvent>? events;
-          if (patch.containsKey('events')) {
-            final raw = asList(patch['events']);
-            if (raw == null) {
-              throw ApiError.invalidArgument('events 必须是数组');
-            }
-            events = [];
-            for (var i = 0; i < raw.length; i++) {
-              final map = asMap(raw[i]);
-              if (map == null) {
-                throw ApiError.invalidArgument('events[$i] 不是对象');
-              }
-              events.add(MacroEvent.fromJson(map));
-            }
+          List<ScriptCommand>? commands;
+          if (patch.containsKey('script')) {
+            commands = _parseScriptOrThrow(requireString(patch, 'script'));
+          } else if (patch.containsKey('events')) {
+            commands = _commandsFromEvents(patch['events']);
+          }
+
+          var config = current.config.copyWith(
+            repeatCount: asInt(patch['repeatCount']),
+            speed: asDouble(patch['speed']),
+            backgroundMode: asBool(patch['backgroundMode']),
+            soundEnabled: asBool(patch['soundEnabled']),
+          );
+          if (patch.containsKey('hotkey')) {
+            config = config.copyWith(hotkey: asString(patch['hotkey']));
           }
 
           final updated = current.copyWith(
             name: asString(patch['name']),
-            repeatCount: asInt(patch['repeatCount']),
-            speed: asDouble(patch['speed']),
+            commands: commands,
             enabled: asBool(patch['enabled']),
-            events: events,
+            config: config,
           );
-          await state.updateMacro(updated);
+          await state.updateAutomation(updated);
           return {'id': id, 'changed': patch.keys.toList()};
         },
       ),
       ApiAction(
         name: 'macro_rename',
         group: 'macro',
-        summary: '重命名宏',
-        description: '按 id 修改宏名称。',
+        summary: '重命名自动化',
+        description: '按 id 修改自动化名称。',
         inputSchema: objSchema(
-          {'id': strField('宏 id'), 'name': strField('新名称')},
+          {'id': strField('自动化 id'), 'name': strField('新名称')},
           const ['id', 'name'],
         ),
         handler: (args) async {
           final id = requireString(args, 'id');
           final name = requireString(args, 'name');
-          await state.renameMacro(_findMacro(state, id), name);
+          final current = _findAutomation(state, id);
+          await state.updateAutomation(current.copyWith(name: name));
           return {'id': id, 'name': name};
         },
       ),
       ApiAction(
         name: 'macro_delete',
         group: 'macro',
-        summary: '删除宏',
-        description: '按 id 永久删除一个宏。',
-        inputSchema: objSchema({'id': strField('宏 id')}, const ['id']),
+        summary: '删除自动化',
+        description: '按 id 永久删除一个自动化。',
+        inputSchema: objSchema({'id': strField('自动化 id')}, const ['id']),
         handler: (args) async {
           final id = requireString(args, 'id');
-          await state.deleteMacro(_findMacro(state, id));
+          _findAutomation(state, id);
+          await state.removeAutomation(id);
           return {'deleted': true, 'id': id};
         },
       ),
       ApiAction(
         name: 'macro_play',
         group: 'macro',
-        summary: '播放宏',
-        description: '按 id 播放宏。若已在播放中会先停止当前播放。'
-            '播放是异步的，本调用立即返回。',
+        summary: '运行自动化',
+        description: '按 id 运行自动化。若已在运行中会先停止当前运行。'
+            '运行是异步的，本调用立即返回。',
         inputSchema: objSchema(
           {
-            'id': strField('宏 id'),
-            'wait': boolField('是否等待播放结束再返回', def: false),
+            'id': strField('自动化 id'),
+            'wait': boolField('是否等待运行结束再返回', def: false),
           },
           const ['id'],
         ),
         handler: (args) async {
           final id = requireString(args, 'id');
           final wait = optionalBool(args, 'wait', false);
-          final macro = _findMacro(state, id);
-          if (state.isPlaying) state.stopMacro();
-          final future = state.playMacro(macro);
+          final automation = _findAutomation(state, id);
+          if (state.isPlaying) state.stopAutomation();
+          final future = state.runAutomation(automation);
           if (wait) {
             await future;
             return {'id': id, 'played': true, 'finished': !state.isPlaying};
@@ -484,17 +489,17 @@ List<ApiAction> _macroActions(AppState state) => [
       ApiAction(
         name: 'macro_stop',
         group: 'macro',
-        summary: '停止宏播放',
-        description: '停止当前正在播放的宏。',
+        summary: '停止自动化运行',
+        description: '停止当前正在运行的自动化。',
         handler: (args) async {
-          state.stopMacro();
+          state.stopAutomation();
           return {'playing': state.isPlaying};
         },
       ),
       ApiAction(
         name: 'macro_record_start',
         group: 'macro',
-        summary: '开始录制宏',
+        summary: '开始录制',
         description: '开始记录鼠标与键盘操作。录制期间请正常操作，'
             '结束后调用 macro_record_stop 保存。',
         handler: (args) async {
@@ -508,22 +513,23 @@ List<ApiAction> _macroActions(AppState state) => [
       ApiAction(
         name: 'macro_record_stop',
         group: 'macro',
-        summary: '停止录制并保存宏',
-        description: '结束录制并把记录的操作保存为一个新宏，返回新宏的 id。',
-        inputSchema: objSchema({'name': strField('宏名称', def: '录制的宏')}),
+        summary: '停止录制并保存',
+        description: '结束录制并把记录的操作保存为一个新自动化，返回其 id。',
+        inputSchema: objSchema({'name': strField('自动化名称', def: '录制')}),
         handler: (args) async {
           if (!state.isRecording) {
             throw ApiError.conflict('当前没有在录制');
           }
-          final name = optionalString(args, 'name', '录制的宏');
-          final before = state.macros.length;
+          final name = optionalString(args, 'name', '录制');
+          final before = state.automations.length;
           await state.stopRecording(name: name);
-          final created = state.macros.length > before ? state.macros.first : null;
+          final created =
+              state.automations.length > before ? state.automations.first : null;
           return {
             'saved': true,
             'name': name,
             if (created != null) 'id': created.id,
-            if (created != null) 'eventCount': created.events.length,
+            if (created != null) 'commandCount': created.commands.length,
           };
         },
       ),
@@ -1351,7 +1357,7 @@ List<ApiAction> _scheduleActions(AppState state) => [
                 hint: '调用 macro_list 获取可用宏 id');
           }
           if (macroId != null) {
-            _findMacro(state, macroId);
+            _findAutomation(state, macroId);
           }
 
           state.addSchedule();
@@ -1435,7 +1441,7 @@ List<ApiAction> _scheduleActions(AppState state) => [
             }
           }
           final macroId = asString(patch['macroId']);
-          if (macroId != null) _findMacro(state, macroId);
+          if (macroId != null) _findAutomation(state, macroId);
 
           final next = current.copyWith(
             action: action,
@@ -1534,16 +1540,20 @@ List<ApiAction> _scriptActions(AppState state) => [
       ApiAction(
         name: 'script_list',
         group: 'script',
-        summary: '列出已加载的脚本',
-        description: '返回当前会话中已添加的脚本。注意：脚本不持久化，重启后清空。',
+        summary: '列出所有自动化',
+        description: '返回全部自动化的 id、名称、命令数、重复次数、速度、热键与启用状态。与 macro_* 等价，操作同一份自动化数据。',
         readOnly: true,
         handler: (args) async => {
-              'scripts': [
-                for (final s in state.scripts)
+              'automations': [
+                for (final s in state.automations)
                   {
                     'id': s.id,
                     'name': s.name,
                     'commandCount': s.commands.length,
+                    'repeatCount': s.config.repeatCount,
+                    'speed': s.config.speed,
+                    'hotkey': s.config.hotkey,
+                    'backgroundMode': s.config.backgroundMode,
                     'enabled': s.enabled,
                   }
               ],
@@ -1551,17 +1561,141 @@ List<ApiAction> _scriptActions(AppState state) => [
             },
       ),
       ApiAction(
+        name: 'script_get',
+        group: 'script',
+        summary: '读取单个自动化的完整定义',
+        description: '按 id 返回自动化的全部命令与执行配置。',
+        inputSchema: objSchema({'id': strField('自动化 id')}, const ['id']),
+        readOnly: true,
+        handler: (args) async {
+          final id = requireString(args, 'id');
+          final s = _findAutomation(state, id);
+          return {
+            'automation': s.toJson(),
+            'text': ScriptEngine.formatScript(s.commands),
+          };
+        },
+      ),
+      ApiAction(
+        name: 'script_create',
+        group: 'script',
+        summary: '创建一个新自动化',
+        description: '用脚本文本直接创建自动化，无需手动编写界面内容。'
+            '支持的指令：click x y [按键] / mousedown x y [按键] / mouseup x y [按键] / '
+            'key <键名> / keydown <键名> / keyup <键名> / delay <毫秒> / move x y / moveby dx dy / '
+            'drag x1 y1 x2 y2 [时长] / swipe x1 y1 x2 y2 [时长] / longpress x y [时长] / '
+            'scroll dx dy / type <文本> [延迟] / repeat <次数> … end 块（可嵌套） / '
+            'if <条件> … else … end 块 / while <条件> … end 块 / '
+            'wait_until <条件> timeout <毫秒> interval <毫秒> / break / continue / '
+            'set <变量> <值> / add <变量> <增量> / log <文本> / '
+            'start_clicker / stop_clicker / play_macro <名称或id> / play_script <名称或id> / stop_all。',
+        inputSchema: objSchema(
+          {
+            'name': strField('自动化名称'),
+            'script': strField('脚本文本，每行一条指令'),
+            'repeatCount': intField('重复次数，0 表示无限', min: 0, def: 1),
+            'speed': numField('播放倍速', min: 0.1, max: 10, def: 1.0),
+            'hotkey': strField('触发热键，如 ctrl+shift+1'),
+            'backgroundMode': boolField('后台执行', def: false),
+            'soundEnabled': boolField('音效', def: true),
+            'enabled': boolField('是否启用', def: true),
+          },
+          const ['name', 'script'],
+        ),
+        handler: (args) async {
+          final name = requireString(args, 'name');
+          final commands = _parseScriptOrThrow(requireString(args, 'script'));
+          final automation = ScriptModel(
+            id: DateTime.now().microsecondsSinceEpoch.toString(),
+            name: name,
+            commands: commands,
+            enabled: optionalBool(args, 'enabled', true),
+            config: ExecutionConfig.defaults.copyWith(
+              repeatCount: optionalInt(args, 'repeatCount', 1),
+              speed: optionalDouble(args, 'speed', 1.0),
+              hotkey: asString(args['hotkey']),
+              backgroundMode: optionalBool(args, 'backgroundMode', false),
+              soundEnabled: optionalBool(args, 'soundEnabled', true),
+            ),
+          );
+          await state.addAutomation(automation);
+          return {
+            'id': automation.id,
+            'name': automation.name,
+            'commandCount': commands.length,
+          };
+        },
+      ),
+      ApiAction(
+        name: 'script_update',
+        group: 'script',
+        summary: '修改自动化的属性',
+        description: '按 id 修改自动化的名称、脚本文本、重复次数、速度、热键、后台执行、音效或启用状态。'
+            '只传要改的字段。',
+        inputSchema: objSchema(
+          {
+            'id': strField('自动化 id'),
+            'patch': objField(
+                '要修改的字段，可含 name/script/repeatCount/speed/hotkey/backgroundMode/soundEnabled/enabled',
+                {}, const [], true),
+          },
+          const ['id', 'patch'],
+        ),
+        handler: (args) async {
+          final id = requireString(args, 'id');
+          final patch = requireMap(args, 'patch');
+          final current = _findAutomation(state, id);
+
+          List<ScriptCommand>? commands;
+          if (patch.containsKey('script')) {
+            commands = _parseScriptOrThrow(requireString(patch, 'script'));
+          }
+
+          var config = current.config.copyWith(
+            repeatCount: asInt(patch['repeatCount']),
+            speed: asDouble(patch['speed']),
+            backgroundMode: asBool(patch['backgroundMode']),
+            soundEnabled: asBool(patch['soundEnabled']),
+          );
+          if (patch.containsKey('hotkey')) {
+            config = config.copyWith(hotkey: asString(patch['hotkey']));
+          }
+
+          final updated = current.copyWith(
+            name: asString(patch['name']),
+            commands: commands,
+            enabled: asBool(patch['enabled']),
+            config: config,
+          );
+          await state.updateAutomation(updated);
+          return {'id': id, 'changed': patch.keys.toList()};
+        },
+      ),
+      ApiAction(
+        name: 'script_delete',
+        group: 'script',
+        summary: '删除自动化',
+        description: '按 id 永久删除一个自动化。',
+        inputSchema: objSchema({'id': strField('自动化 id')}, const ['id']),
+        handler: (args) async {
+          final id = requireString(args, 'id');
+          _findAutomation(state, id);
+          await state.removeAutomation(id);
+          return {'id': id, 'deleted': true};
+        },
+      ),
+      ApiAction(
         name: 'script_run',
         group: 'script',
         summary: '执行一段脚本',
-        description: '直接执行脚本文本，无需先创建脚本对象。'
-            '支持的指令：click x y / key <键名> / delay <毫秒> / move x y / '
-            'scroll dx dy / type <文本> / repeat <次数> … end 块（可嵌套） / start_clicker / stop_clicker。'
+        description: '直接执行脚本文本，无需先创建自动化对象。指令语法见 script_create。'
             'wait=true 时等待执行结束再返回。',
         inputSchema: objSchema(
           {
             'script': strField('脚本文本，每行一条指令'),
-            'name': strField('脚本名称（仅用于日志）', def: 'API 脚本'),
+            'name': strField('名称（仅用于日志）', def: 'API 脚本'),
+            'repeatCount': intField('重复次数，0 表示无限', min: 0, def: 1),
+            'speed': numField('播放倍速', min: 0.1, max: 10, def: 1.0),
             'wait': boolField('是否等待执行结束', def: true),
           },
           const ['script'],
@@ -1571,25 +1705,19 @@ List<ApiAction> _scriptActions(AppState state) => [
           final name = optionalString(args, 'name', 'API 脚本');
           final wait = optionalBool(args, 'wait', true);
 
-          List<ScriptCommand> commands;
-          try {
-            commands = ScriptEngine.parseScript(text);
-          } catch (e) {
-            throw ApiError.invalidArgument('脚本解析失败：$e',
-                hint: '每行一条指令，例如：click 100 200');
-          }
-          if (commands.isEmpty) {
-            throw ApiError.invalidArgument('脚本没有任何有效指令');
-          }
+          final commands = _parseScriptOrThrow(text);
 
           final model = ScriptModel(
             id: DateTime.now().microsecondsSinceEpoch.toString(),
             name: name,
             commands: commands,
             createdAt: DateTime.now(),
+            config: ExecutionConfig.defaults.copyWith(
+              repeatCount: optionalInt(args, 'repeatCount', 1),
+              speed: optionalDouble(args, 'speed', 1.0),
+            ),
           );
-          state.addScript(model);
-          final future = state.runScript(model);
+          final future = state.runAutomation(model);
           if (wait) {
             await future;
             return {
@@ -1605,20 +1733,68 @@ List<ApiAction> _scriptActions(AppState state) => [
         name: 'script_stop',
         group: 'script',
         summary: '停止脚本执行',
-        description: '停止当前正在运行的脚本。',
+        description: '停止当前正在运行的自动化。',
         handler: (args) async {
-          state.stopScript();
+          state.stopAutomation();
           return {'status': state.scriptStatus.name};
         },
       ),
     ];
 
-MacroModel _findMacro(AppState state, String id) {
-  for (final m in state.macros) {
-    if (m.id == id) return m;
+List<ScriptCommand> _parseScriptOrThrow(String text) {
+  List<ScriptCommand> commands;
+  try {
+    commands = ScriptEngine.parseScript(text);
+  } catch (e) {
+    throw ApiError.invalidArgument('脚本解析失败：$e',
+        hint: '每行一条指令，例如：click 100 200');
   }
-  throw ApiError.notFound('找不到 id 为 "$id" 的宏',
-      hint: '调用 macro_list 获取全部宏 id');
+  if (commands.isEmpty) {
+    throw ApiError.invalidArgument('脚本没有任何有效指令');
+  }
+  return commands;
+}
+
+List<ScriptCommand> _commandsFromArgs(Map<String, dynamic> args) {
+  if (args.containsKey('script')) {
+    return _parseScriptOrThrow(requireString(args, 'script'));
+  }
+  if (args.containsKey('events')) {
+    return _commandsFromEvents(args['events']);
+  }
+  throw ApiError.invalidArgument('需要 script 或 events',
+      hint: 'script 是脚本文本；events 是旧格式事件数组');
+}
+
+List<ScriptCommand> _commandsFromEvents(dynamic raw) {
+  final list = asList(raw);
+  if (list == null || list.isEmpty) {
+    throw ApiError.invalidArgument('events 必须是数组且不能为空',
+        hint: '每项应是 {"type":"click","timestampMs":0,"x":100,"y":200}');
+  }
+  final events = <MacroEvent>[];
+  for (var i = 0; i < list.length; i++) {
+    final map = asMap(list[i]);
+    if (map == null) {
+      throw ApiError.invalidArgument('events[$i] 不是对象');
+    }
+    try {
+      events.add(MacroEvent.fromJson(map));
+    } on StateError {
+      throw ApiError.invalidArgument(
+          'events[$i].type 取值 "${map['type']}" 不是合法事件类型',
+          hint: '可选值：${MacroEventType.values.map((e) => e.name).join(' | ')}');
+    }
+  }
+  return AutomationCompiler.macroEventsToCommands(events);
+}
+
+ScriptModel _findAutomation(AppState state, String id) {
+  for (final s in state.automations) {
+    if (s.id == id) return s;
+  }
+  throw ApiError.notFound('找不到 id 为 "$id" 的自动化',
+      hint: '调用 macro_list 或 script_list 获取全部自动化 id');
 }
 
 T? _enumByName<T extends Enum>(dynamic raw, List<T> values) {

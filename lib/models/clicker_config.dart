@@ -128,11 +128,20 @@ enum ScheduleRepeat { once, daily, weekly, weekdays, interval }
 enum ScheduleAction {
   startClick('启动连点'),
   stopClick('停止连点'),
-  playMacro('播放宏'),
-  stopMacro('停止宏');
+  playMacro('运行自动化'),
+  stopMacro('停止自动化'),
+  runScript('运行自动化'),
+  stopScript('停止自动化');
 
   const ScheduleAction(this.label);
   final String label;
+
+  static const List<ScheduleAction> selectable = [
+    startClick,
+    stopClick,
+    playMacro,
+    stopMacro,
+  ];
 }
 
 class ClickerSchedule {
@@ -144,6 +153,7 @@ class ClickerSchedule {
   final bool enabled;
   final ScheduleAction action;
   final String? macroId;
+  final String? scriptId;
   final ScheduleTiming timing;
   final ScheduleRepeat repeat;
   final int hour;
@@ -158,6 +168,7 @@ class ClickerSchedule {
     this.enabled = false,
     this.action = ScheduleAction.startClick,
     this.macroId,
+    this.scriptId,
     this.timing = ScheduleTiming.clock,
     this.repeat = ScheduleRepeat.once,
     this.hour = 0,
@@ -173,6 +184,7 @@ class ClickerSchedule {
     bool? enabled,
     ScheduleAction? action,
     String? macroId,
+    String? scriptId,
     ScheduleTiming? timing,
     ScheduleRepeat? repeat,
     int? hour,
@@ -182,11 +194,13 @@ class ClickerSchedule {
     int? weekday,
     int? intervalMinutes,
     bool clearMacroId = false,
+    bool clearScriptId = false,
   }) => ClickerSchedule(
     id: id ?? this.id,
     enabled: enabled ?? this.enabled,
     action: action ?? this.action,
     macroId: clearMacroId ? null : (macroId ?? this.macroId),
+    scriptId: clearScriptId ? null : (scriptId ?? this.scriptId),
     timing: timing ?? this.timing,
     repeat: repeat ?? this.repeat,
     hour: hour ?? this.hour,
@@ -202,6 +216,7 @@ class ClickerSchedule {
     'enabled': enabled,
     'action': action.name,
     if (macroId != null) 'macroId': macroId,
+    if (scriptId != null) 'scriptId': scriptId,
     'timing': timing.name,
     'repeat': repeat.name,
     'hour': hour,
@@ -220,6 +235,7 @@ class ClickerSchedule {
         ? (ScheduleAction.values.asNameMap()[json['action']] ?? defaultAction)
         : defaultAction,
     macroId: json['macroId'] as String?,
+    scriptId: json['scriptId'] as String?,
     timing: ScheduleTiming.values.firstWhereOrNull(
           (e) => e.name == json['timing'],
         ) ??
@@ -338,6 +354,7 @@ class ClickerConfig {
   SoundConfig soundFeedbackMacro;
 
   bool backgroundExecutionEnabled;
+  bool clickWithoutMovingCursor;
   bool silentStartEnabled;
   bool antiInterferenceEnabled;
   bool autoStartEnabled;
@@ -414,6 +431,7 @@ class ClickerConfig {
     this.scriptEngineEnabled = false,
     this.remoteControlEnabled = false,
     this.backgroundExecutionEnabled = false,
+    this.clickWithoutMovingCursor = false,
     this.silentStartEnabled = false,
     this.antiInterferenceEnabled = false,
     this.autoStartEnabled = false,
@@ -532,6 +550,7 @@ class ClickerConfig {
       scriptEngineEnabled: json['scriptEngineEnabled'] ?? false,
       remoteControlEnabled: json['remoteControlEnabled'] ?? false,
       backgroundExecutionEnabled: json['backgroundExecutionEnabled'] ?? false,
+      clickWithoutMovingCursor: json['clickWithoutMovingCursor'] ?? false,
       silentStartEnabled: json['silentStartEnabled'] ?? false,
       antiInterferenceEnabled: json['antiInterferenceEnabled'] ?? false,
       autoStartEnabled: json['autoStartEnabled'] ?? false,
@@ -608,6 +627,7 @@ class ClickerConfig {
         'scriptEngineEnabled': scriptEngineEnabled,
         'remoteControlEnabled': remoteControlEnabled,
         'backgroundExecutionEnabled': backgroundExecutionEnabled,
+        'clickWithoutMovingCursor': clickWithoutMovingCursor,
         'silentStartEnabled': silentStartEnabled,
         'antiInterferenceEnabled': antiInterferenceEnabled,
         'autoStartEnabled': autoStartEnabled,
@@ -683,6 +703,7 @@ class ClickerConfig {
     bool? scriptEngineEnabled,
     bool? remoteControlEnabled,
     bool? backgroundExecutionEnabled,
+    bool? clickWithoutMovingCursor,
     bool? silentStartEnabled,
     bool? antiInterferenceEnabled,
     bool? autoStartEnabled,
@@ -757,6 +778,7 @@ class ClickerConfig {
       scriptEngineEnabled: scriptEngineEnabled ?? this.scriptEngineEnabled,
       remoteControlEnabled: remoteControlEnabled ?? this.remoteControlEnabled,
       backgroundExecutionEnabled: backgroundExecutionEnabled ?? this.backgroundExecutionEnabled,
+      clickWithoutMovingCursor: clickWithoutMovingCursor ?? this.clickWithoutMovingCursor,
       silentStartEnabled: silentStartEnabled ?? this.silentStartEnabled,
       antiInterferenceEnabled: antiInterferenceEnabled ?? this.antiInterferenceEnabled,
       autoStartEnabled: autoStartEnabled ?? this.autoStartEnabled,

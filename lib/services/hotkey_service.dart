@@ -2,7 +2,6 @@
 import 'dart:async';
 import 'dart:io';
 import '../models/hotkey_config.dart';
-import '../models/macro_model.dart';
 import 'platform/platform_input.dart';
 import 'platform/windows_input.dart';
 import 'app_logger.dart';
@@ -16,9 +15,15 @@ class HotkeyService {
   Timer? _holdTriggerPollTimer;
   DateTime? _lastHoldTriggerTime;
 
-  final Map<int, String> _macroHotkeyIds = {};
-  final Map<String, String> _macroHotkeys = {};
-  static const int _macroHotkeyBaseId = 100;
+  final Map<int, String> _automationHotkeySlots = {};
+  final Map<String, String> _automationHotkeys = {};
+  static const int _automationHotkeyBaseId = 100;
+  static const String macroSlotPrefix = 'macro:';
+  static const String scriptSlotPrefix = 'script:';
+
+  final Map<String, int> _dynamicHotkeyIds = {};
+  final Map<int, void Function()> _dynamicHotkeyHandlers = {};
+  static const int _dynamicHotkeyBaseId = 200;
 
   void Function()? onStartStopClicker;
   void Function()? onStartStopRecording;
@@ -26,7 +31,7 @@ class HotkeyService {
   void Function()? onPlayMacro;
   void Function()? onHoldTriggerStart;
   void Function()? onHoldTriggerStop;
-  void Function(String macroId)? onPlayMacroById;
+  void Function(String slot)? onAutomationHotkey;
   void Function()? onBackgroundClick;
 
   HotkeyService(this._input);
@@ -60,11 +65,18 @@ class HotkeyService {
   void _handleKeyEvent(String field) {
     AppLogger.instance.log('HotkeyService', 'received: $field');
     final fieldId = int.tryParse(field);
-    if (fieldId != null && fieldId >= _macroHotkeyBaseId) {
-      final macroId = _macroHotkeyIds[fieldId];
-      if (macroId != null) {
-        AppLogger.instance.log('HotkeyService', 'playMacroById: $macroId');
-        onPlayMacroById?.call(macroId);
+    if (fieldId != null) {
+      final pluginHandler = _dynamicHotkeyHandlers[fieldId];
+      if (pluginHandler != null) {
+        pluginHandler();
+        return;
+      }
+    }
+    if (fieldId != null && fieldId >= _automationHotkeyBaseId) {
+      final slot = _automationHotkeySlots[fieldId];
+      if (slot != null) {
+        AppLogger.instance.log('HotkeyService', 'automation hotkey: $slot');
+        onAutomationHotkey?.call(slot);
         return;
       }
     }
@@ -88,6 +100,35 @@ class HotkeyService {
       case 'backgroundClick':
         onBackgroundClick?.call();
         break;
+    }
+  }
+
+  Future<bool> registerDynamicHotkey(
+    String slot,
+    String hotkey,
+    void Function() handler,
+  ) async {
+    await unregisterDynamicHotkey(slot);
+    if (!Platform.isWindows) return false;
+    final winInput = _input as WindowsInput;
+    int id = _dynamicHotkeyBaseId;
+    while (_dynamicHotkeyHandlers.containsKey(id)) {
+      id++;
+    }
+    final ok = await winInput.registerHotkey(id.toString(), hotkey);
+    if (ok) {
+      _dynamicHotkeyIds[slot] = id;
+      _dynamicHotkeyHandlers[id] = handler;
+    }
+    return ok;
+  }
+
+  Future<void> unregisterDynamicHotkey(String slot) async {
+    final id = _dynamicHotkeyIds.remove(slot);
+    if (id == null) return;
+    _dynamicHotkeyHandlers.remove(id);
+    if (Platform.isWindows) {
+      await (_input as WindowsInput).unregisterHotkey(id.toString());
     }
   }
 
@@ -120,57 +161,55 @@ class HotkeyService {
     _input.stopListening();
   }
 
-  Future<void> registerMacroHotkey(String macroId, String hotkey) async {
-    await unregisterMacroHotkey(macroId);
+  Future<void> registerAutomationHotkey(String slot, String hotkey) async {
+    await unregisterAutomationHotkey(slot);
+    if (!Platform.isWindows || hotkey.isEmpty) return;
 
-    if (Platform.isWindows) {
-      final winInput = _input as WindowsInput;
-      int id = _macroHotkeyBaseId;
-      while (_macroHotkeyIds.containsKey(id)) {
-        id++;
-      }
-      await winInput.registerHotkey(id.toString(), hotkey);
-      _macroHotkeyIds[id] = macroId;
-      _macroHotkeys[macroId] = hotkey;
+    final winInput = _input as WindowsInput;
+    int id = _automationHotkeyBaseId;
+    while (_automationHotkeySlots.containsKey(id)) {
+      id++;
+    }
+    final ok = await winInput.registerHotkey(id.toString(), hotkey);
+    if (ok) {
+      _automationHotkeySlots[id] = slot;
+      _automationHotkeys[slot] = hotkey;
     }
   }
 
-  Future<void> unregisterMacroHotkey(String macroId) async {
-    final hotkey = _macroHotkeys[macroId];
+  Future<void> unregisterAutomationHotkey(String slot) async {
+    final hotkey = _automationHotkeys.remove(slot);
     if (hotkey == null) return;
 
     if (Platform.isWindows) {
       final winInput = _input as WindowsInput;
-      final entry = _macroHotkeyIds.entries.firstWhere(
-        (e) => e.value == macroId,
+      final entry = _automationHotkeySlots.entries.firstWhere(
+        (e) => e.value == slot,
         orElse: () => const MapEntry(-1, ''),
       );
-      if (entry.key >= _macroHotkeyBaseId) {
+      if (entry.key >= _automationHotkeyBaseId) {
         await winInput.unregisterHotkey(entry.key.toString());
-        _macroHotkeyIds.remove(entry.key);
+        _automationHotkeySlots.remove(entry.key);
       }
     }
-    _macroHotkeys.remove(macroId);
   }
 
-  Future<void> reregisterAllMacroHotkeys(List<MacroModel> macros) async {
-    if (Platform.isWindows) {
-      final winInput = _input as WindowsInput;
-      for (final id in _macroHotkeyIds.keys.toList()) {
-        await winInput.unregisterHotkey(id.toString());
-      }
-      _macroHotkeyIds.clear();
-      _macroHotkeys.clear();
+  Future<void> reregisterAutomationHotkeys(Map<String, String> slotHotkeys) async {
+    if (!Platform.isWindows) return;
+    final winInput = _input as WindowsInput;
+    for (final id in _automationHotkeySlots.keys.toList()) {
+      await winInput.unregisterHotkey(id.toString());
+    }
+    _automationHotkeySlots.clear();
+    _automationHotkeys.clear();
 
-      int nextId = _macroHotkeyBaseId;
-      for (final macro in macros) {
-        if (macro.enabled && macro.hotkey != null && macro.hotkey!.isNotEmpty) {
-          await winInput.registerHotkey(nextId.toString(), macro.hotkey!);
-          _macroHotkeyIds[nextId] = macro.id;
-          _macroHotkeys[macro.id] = macro.hotkey!;
-          nextId++;
-        }
-      }
+    int nextId = _automationHotkeyBaseId;
+    for (final entry in slotHotkeys.entries) {
+      if (entry.value.isEmpty) continue;
+      await winInput.registerHotkey(nextId.toString(), entry.value);
+      _automationHotkeySlots[nextId] = entry.key;
+      _automationHotkeys[entry.key] = entry.value;
+      nextId++;
     }
   }
 
