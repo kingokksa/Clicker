@@ -207,6 +207,23 @@ class ScriptEngine {
           ];
           lines.add(['${pad}click_element ${p['name'] ?? ''}', ...elementExtras].join(' '));
           break;
+        case 'func_block':
+          final params = (p['params'] ?? '').toString();
+          lines.add('${pad}func ${p['name'] ?? ''}${params.isEmpty ? '' : ' $params'}');
+          _formatCommands(_blockBody(p), indent + 1, lines);
+          lines.add('${pad}end');
+          break;
+        case 'call':
+          final args = (p['args'] ?? '').toString();
+          lines.add('${pad}call ${p['name'] ?? ''}${args.isEmpty ? '' : ' $args'}');
+          break;
+        case 'return':
+          final value = (p['value'] ?? '').toString();
+          lines.add('${pad}return${value.isEmpty ? '' : ' $value'}');
+          break;
+        case 'calc':
+          lines.add('${pad}calc ${p['name'] ?? ''} ${p['expr'] ?? ''}');
+          break;
       }
     }
   }
@@ -298,6 +315,12 @@ class ScriptEngine {
           } else if (frame.kind == 'while') {
             emit(ScriptCommand('while_block', {
               if (frame.condition != null) 'condition': frame.condition,
+              'body': frame.body.map((c) => c.toJson()).toList(),
+            }));
+          } else if (frame.kind == 'func') {
+            emit(ScriptCommand('func_block', {
+              'name': frame.funcName ?? '',
+              'params': frame.funcParams ?? '',
               'body': frame.body.map((c) => c.toJson()).toList(),
             }));
           } else {
@@ -578,6 +601,34 @@ class ScriptEngine {
             }));
           }
           break;
+        case 'func':
+          if (parts.length >= 2 && stack.length < _maxRepeatDepth) {
+            stack.add(_BlockFrame('func'));
+            stack.last.funcName = parts[1];
+            stack.last.funcParams = parts.sublist(2).join(' ');
+          }
+          break;
+        case 'call':
+          if (parts.length >= 2) {
+            emit(ScriptCommand('call', {
+              'name': parts[1],
+              'args': parts.sublist(2).join(' '),
+            }));
+          }
+          break;
+        case 'return':
+          emit(ScriptCommand('return', {
+            'value': parts.sublist(1).join(' '),
+          }));
+          break;
+        case 'calc':
+          if (parts.length >= 2) {
+            emit(ScriptCommand('calc', {
+              'name': parts[1],
+              'expr': parts.sublist(2).join(' '),
+            }));
+          }
+          break;
       }
     }
 
@@ -734,6 +785,8 @@ class _BlockFrame {
   final Map<String, dynamic>? condition;
   final List<ScriptCommand> body = [];
   final List<_IfBranch> branches = [];
+  String? funcName;
+  String? funcParams;
 
   _BlockFrame(this.kind, {this.count = 1, this.condition});
 }

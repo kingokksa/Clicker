@@ -101,7 +101,16 @@ class TriggerPage extends StatelessWidget {
   }
 }
 
-const _triggerTypes = ['interval', 'image', 'color', 'ocr', 'window', 'file', 'hotkey'];
+const _triggerTypes = [
+  'interval',
+  'image',
+  'color',
+  'ocr',
+  'window',
+  'file',
+  'hotkey',
+  'group',
+];
 const _actionTypes = ['run_automation', 'click', 'key', 'http', 'log'];
 
 class _RuleDialog extends StatefulWidget {
@@ -117,6 +126,8 @@ class _RuleDialogState extends State<_RuleDialog> {
   late String _actionType;
   late final TextEditingController _name;
   final Map<String, TextEditingController> _fields = {};
+  final List<Map<String, dynamic>> _conditions = [];
+  String _logic = 'and';
 
   @override
   void initState() {
@@ -150,6 +161,13 @@ class _RuleDialogState extends State<_RuleDialog> {
       'message': '${action['message'] ?? ''}',
     };
     defaults.forEach((k, v) => _fields[k] = TextEditingController(text: v));
+    _logic = (trigger['logic'] as String?) ?? 'and';
+    final rawConditions = trigger['conditions'];
+    if (rawConditions is List) {
+      for (final item in rawConditions) {
+        if (item is Map) _conditions.add(item.cast<String, dynamic>());
+      }
+    }
   }
 
   @override
@@ -168,6 +186,10 @@ class _RuleDialogState extends State<_RuleDialog> {
   void _save() {
     final trigger = <String, dynamic>{};
     switch (_triggerType) {
+      case 'group':
+        trigger['logic'] = _logic;
+        trigger['conditions'] = _conditions;
+        break;
       case 'interval':
         trigger['seconds'] = _int('seconds') <= 0 ? 5 : _int('seconds');
         break;
@@ -282,6 +304,7 @@ class _RuleDialogState extends State<_RuleDialog> {
                 ),
               ]),
               const SizedBox(height: 8),
+              if (_triggerType == 'group') ..._groupEditor(),
               if (_triggerType == 'interval') _field('间隔秒', 'seconds'),
               if (_triggerType == 'image') ...[
                 _field('模板名', 't_name'),
@@ -342,6 +365,73 @@ class _RuleDialogState extends State<_RuleDialog> {
     );
   }
 
+  List<Widget> _groupEditor() {
+    return [
+      Row(children: [
+        const SizedBox(width: 90, child: Text('组合方式', style: TextStyle(fontSize: 13))),
+        Expanded(
+          child: ComboBox<String>(
+            value: _logic,
+            items: const [
+              ComboBoxItem(value: 'and', child: Text('全部满足')),
+              ComboBoxItem(value: 'or', child: Text('任一满足')),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() => _logic = v);
+            },
+          ),
+        ),
+      ]),
+      const SizedBox(height: 6),
+      for (var i = 0; i < _conditions.length; i++)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(children: [
+            Expanded(
+              child: Text(
+                '${i + 1}. ${_conditionSummary(_conditions[i])}',
+                style: const TextStyle(fontSize: 12),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            IconButton(
+              icon: const Icon(FluentIcons.delete, size: 13),
+              onPressed: () => setState(() => _conditions.removeAt(i)),
+            ),
+          ]),
+        ),
+      Button(
+        onPressed: () async {
+          final added = await showDialog<Map<String, dynamic>>(
+            context: context,
+            builder: (ctx) => const _ConditionDialog(),
+          );
+          if (added != null) setState(() => _conditions.add(added));
+        },
+        child: const Text('添加条件'),
+      ),
+      const SizedBox(height: 8),
+    ];
+  }
+
+  String _conditionSummary(Map<String, dynamic> c) {
+    final negate = c['negate'] == true ? '非 ' : '';
+    switch (c['type']) {
+      case 'image':
+        return '$negate出现图像 ${c['name'] ?? ''}';
+      case 'color':
+        return '$negate颜色 ${c['hex'] ?? ''} @${c['x'] ?? 0},${c['y'] ?? 0}';
+      case 'ocr':
+        return '$negate识别到 ${c['target'] ?? ''}';
+      case 'window':
+        return '$negate窗口 ${c['title'] ?? ''}';
+      case 'file':
+        return '$negate文件 ${c['path'] ?? ''}';
+      default:
+        return '${c['type'] ?? ''}';
+    }
+  }
+
   String _triggerLabel(String t) => switch (t) {
         'interval' => '定时',
         'image' => '出现图像',
@@ -350,6 +440,7 @@ class _RuleDialogState extends State<_RuleDialog> {
         'window' => '窗口出现',
         'file' => '文件存在',
         'hotkey' => '热键',
+        'group' => '组合条件',
         _ => t,
       };
 
@@ -361,4 +452,143 @@ class _RuleDialogState extends State<_RuleDialog> {
         'log' => '写日志',
         _ => t,
       };
+}
+
+class _ConditionDialog extends StatefulWidget {
+  const _ConditionDialog();
+
+  @override
+  State<_ConditionDialog> createState() => _ConditionDialogState();
+}
+
+class _ConditionDialogState extends State<_ConditionDialog> {
+  String _type = 'image';
+  bool _negate = false;
+  final Map<String, TextEditingController> _fields = {
+    'name': TextEditingController(),
+    'hex': TextEditingController(text: '#FF0000'),
+    'x': TextEditingController(text: '0'),
+    'y': TextEditingController(text: '0'),
+    'tolerance': TextEditingController(text: '40'),
+    'target': TextEditingController(),
+    'w': TextEditingController(text: '0'),
+    'h': TextEditingController(text: '0'),
+    'title': TextEditingController(),
+    'path': TextEditingController(),
+  };
+
+  @override
+  void dispose() {
+    for (final c in _fields.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String _text(String key) => _fields[key]!.text.trim();
+  int _int(String key) => int.tryParse(_text(key)) ?? 0;
+
+  void _save() {
+    final out = <String, dynamic>{'type': _type};
+    if (_negate) out['negate'] = true;
+    switch (_type) {
+      case 'image':
+        out['name'] = _text('name');
+        break;
+      case 'color':
+        out['hex'] = _text('hex');
+        out['x'] = _int('x');
+        out['y'] = _int('y');
+        out['tolerance'] = _int('tolerance');
+        break;
+      case 'ocr':
+        out['target'] = _text('target');
+        out['x'] = _int('x');
+        out['y'] = _int('y');
+        out['w'] = _int('w');
+        out['h'] = _int('h');
+        break;
+      case 'window':
+        out['title'] = _text('title');
+        break;
+      case 'file':
+        out['path'] = _text('path');
+        break;
+    }
+    Navigator.pop(context, out);
+  }
+
+  Widget _field(String label, String key) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          SizedBox(
+              width: 80, child: Text(label, style: const TextStyle(fontSize: 13))),
+          Expanded(child: TextBox(controller: _fields[key])),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return ContentDialog(
+      title: const Text('添加条件'),
+      content: SizedBox(
+        width: 380,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                const SizedBox(width: 80, child: Text('条件', style: TextStyle(fontSize: 13))),
+                Expanded(
+                  child: ComboBox<String>(
+                    value: _type,
+                    items: const [
+                      ComboBoxItem(value: 'image', child: Text('出现图像')),
+                      ComboBoxItem(value: 'color', child: Text('颜色匹配')),
+                      ComboBoxItem(value: 'ocr', child: Text('识别到文字')),
+                      ComboBoxItem(value: 'window', child: Text('窗口出现')),
+                      ComboBoxItem(value: 'file', child: Text('文件存在')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _type = v);
+                    },
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              Row(children: [
+                const SizedBox(width: 80, child: Text('取反', style: TextStyle(fontSize: 13))),
+                ToggleSwitch(
+                  checked: _negate,
+                  onChanged: (v) => setState(() => _negate = v),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              if (_type == 'image') _field('模板名', 'name'),
+              if (_type == 'color') ...[
+                _field('颜色', 'hex'),
+                _field('X', 'x'),
+                _field('Y', 'y'),
+                _field('容差', 'tolerance'),
+              ],
+              if (_type == 'ocr') ...[
+                _field('文字', 'target'),
+                _field('X', 'x'),
+                _field('Y', 'y'),
+                _field('宽', 'w'),
+                _field('高', 'h'),
+              ],
+              if (_type == 'window') _field('标题', 'title'),
+              if (_type == 'file') _field('路径', 'path'),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        Button(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        FilledButton(onPressed: _save, child: const Text('添加')),
+      ],
+    );
+  }
 }

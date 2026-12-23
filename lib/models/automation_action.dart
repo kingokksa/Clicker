@@ -31,6 +31,10 @@ enum ActionKind {
   clickImage,
   clickText,
   clickElement,
+  funcDef,
+  callFunc,
+  returnFunc,
+  calcVar,
 }
 
 class AutomationAction {

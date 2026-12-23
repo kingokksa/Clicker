@@ -259,6 +259,9 @@ class MobileAutomationPage extends StatelessWidget {
                 color: isDark ? Theme.of(context).colorScheme.outline : Colors.black54),
             onSelected: (action) {
               switch (action) {
+                case 'debug':
+                  _openDebug(context, state, automation);
+                  break;
                 case 'edit':
                   _openEditor(context, state, automation);
                   break;
@@ -277,6 +280,7 @@ class MobileAutomationPage extends StatelessWidget {
               }
             },
             itemBuilder: (ctx) => const [
+              PopupMenuItem(value: 'debug', child: Text('调试')),
               PopupMenuItem(value: 'edit', child: Text('编辑')),
               PopupMenuItem(value: 'rename', child: Text('重命名')),
               PopupMenuItem(value: 'script', child: Text('导出脚本')),
@@ -431,6 +435,112 @@ class MobileAutomationPage extends StatelessWidget {
     );
     if (name == null) return;
     await state.stopRecording(name: name.isEmpty ? '录制' : name);
+  }
+
+  void _openDebug(
+      BuildContext context, MobileAppState state, ScriptModel automation) {
+    final engine = state.scriptEngine;
+    if (engine.isRunning) return;
+    engine.debugRun(ScriptModel(
+      id: automation.id,
+      name: automation.name,
+      commands: automation.commands,
+      config: automation.config,
+    ));
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setState) {
+          engine.onDebugUpdate = () {
+            if (ctx.mounted) setState(() {});
+          };
+          final commands = automation.commands;
+          final vars = engine.debugVariables;
+          return AlertDialog(
+            title: Text('调试 · ${automation.name}'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('步骤 ${engine.debugIndex + 1}/${commands.length}',
+                      style: const TextStyle(fontSize: 12)),
+                  Text(
+                    vars.isEmpty
+                        ? '变量：无'
+                        : '变量：${vars.entries.map((e) => '${e.key}=${e.value}').join('  ')}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 180,
+                    child: ListView.builder(
+                      itemCount: commands.length,
+                      itemBuilder: (_, i) => GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          engine.toggleBreakpoint(i);
+                          setState(() {});
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 4, horizontal: 4),
+                          color: i == engine.debugIndex
+                              ? state.accentColor.withValues(alpha: 0.18)
+                              : null,
+                          child: Text(
+                            '${engine.debugBreakpoints.contains(i) ? '●' : '○'} ${i + 1}. '
+                            '${ScriptEngine.formatScript([commands[i]]).replaceAll('\n', ' ')}',
+                            style: const TextStyle(fontSize: 12),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 80,
+                    child: SingleChildScrollView(
+                      child: Text(engine.debugLogs.join('\n'),
+                          style: const TextStyle(fontSize: 11)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  engine.debugStep();
+                  setState(() {});
+                },
+                child: const Text('单步'),
+              ),
+              TextButton(
+                onPressed: () {
+                  engine.debugContinue();
+                  setState(() {});
+                },
+                child: const Text('继续'),
+              ),
+              TextButton(
+                onPressed: () {
+                  engine.stop();
+                  Navigator.pop(ctx);
+                },
+                child: const Text('停止'),
+              ),
+            ],
+          );
+        },
+      ),
+    ).whenComplete(() {
+      engine.onDebugUpdate = null;
+      engine.stop();
+    });
   }
 
   void _openEditor(

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Color;
 
@@ -816,6 +817,46 @@ List<ApiAction> _visionActions() => [
             'found': true,
             'templateId': template.id,
             ..._matchJson(matches.first),
+          };
+        },
+      ),
+      ApiAction(
+        name: 'vision_frame_signature',
+        group: 'vision',
+        summary: '取画面区域指纹',
+        description: '把区域缩成 cols×rows 的灰度指纹，返回 base64 与总和。'
+            '比较两次指纹是否接近即可判断画面有没有变化，比截图对比省很多。',
+        readOnly: true,
+        inputSchema: objSchema({
+          'x': intField('区域左上角 X', def: 0),
+          'y': intField('区域左上角 Y', def: 0),
+          'width': intField('区域宽度，默认整屏'),
+          'height': intField('区域高度，默认整屏'),
+          'cols': intField('横向格子数', def: 16, min: 1, max: 64),
+          'rows': intField('纵向格子数', def: 12, min: 1, max: 64),
+        }, const [], false, absoluteAliases),
+        handler: (args) async {
+          final size = await VisionService.instance.getScreenSize();
+          final sig = await VisionService.instance.frameSignature(
+            x: optionalInt(args, 'x', 0),
+            y: optionalInt(args, 'y', 0),
+            w: optionalInt(args, 'width', size?.width ?? 1920),
+            h: optionalInt(args, 'height', size?.height ?? 1080),
+            cols: optionalInt(args, 'cols', 16),
+            rows: optionalInt(args, 'rows', 12),
+          );
+          if (sig == null) {
+            throw ApiError.unsupported('取画面指纹失败，可能未授予屏幕录制权限');
+          }
+          var sum = 0;
+          for (final b in sig) {
+            sum += b;
+          }
+          return {
+            'cols': optionalInt(args, 'cols', 16),
+            'rows': optionalInt(args, 'rows', 12),
+            'base64': base64Encode(sig),
+            'mean': sig.isEmpty ? 0 : sum / sig.length,
           };
         },
       ),

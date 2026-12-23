@@ -52,6 +52,7 @@ class ActionExecutor {
   final int _maxNesting = 4;
   final int _maxRepeatCount = 100000;
   final int _maxLoopIterations = 100000;
+  final int _maxCallDepth = 32;
 
   ExecutionConfig _config = ExecutionConfig.defaults;
 
@@ -160,7 +161,7 @@ class ActionExecutor {
     final speedMultiplier = 1.0 / program.config.safeSpeed;
     final totalRepeats =
         program.config.repeatCount <= 0 ? null : program.config.repeatCount;
-    final state = _RunState();
+    final state = _RunState()..functions = _functionsFrom(program.actions);
 
     for (int repeat = 0;
         (totalRepeats == null || repeat < totalRepeats) && _status != ExecutionStatus.idle;
@@ -454,7 +455,14 @@ class ActionExecutor {
         while (_status != ExecutionStatus.idle) {
           if (await _evaluate(condition, state)) break;
           if (timeoutMs > 0 && watch.elapsedMilliseconds >= timeoutMs) {
-            onError?.call('等待条件超时：${condition.describe()}');
+            var detail = condition.describe();
+            if (condition.type == ScriptCondition.image) {
+              final score = VisionService.instance.lastBestScore;
+              if (score != null) {
+                detail += '（最高相似度 ${score.toStringAsFixed(2)}，阈值 ${condition.threshold.toStringAsFixed(2)}）';
+              }
+            }
+            onError?.call('等待条件超时：$detail');
             break;
           }
           await _interruptibleDelay(_jitter(intervalMs));
@@ -470,8 +478,18 @@ class ActionExecutor {
         break;
 
       case ActionKind.setVar:
-        state.variables[action.stringParam('name')] =
-            action.stringParam('value');
+        final rawValue = action.stringParam('value');
+        if (rawValue.trimLeft().startsWith('=')) {
+          try {
+            state.variables[action.stringParam('name')] =
+                _evalExpr(rawValue.trimLeft().substring(1), state.variables);
+          } on FormatException catch (e) {
+            onError?.call('表达式错误：${e.message}');
+            stop();
+          }
+        } else {
+          state.variables[action.stringParam('name')] = rawValue;
+        }
         break;
 
       case ActionKind.addVar:
@@ -547,7 +565,164 @@ class ActionExecutor {
       case ActionKind.clickElement:
         await _clickElement(action, state, depth);
         break;
+
+      case ActionKind.funcDef:
+        break;
+
+      case ActionKind.callFunc:
+        await _callFunc(action, state, speedMultiplier, depth);
+        break;
+
+      case ActionKind.returnFunc:
+        final raw = action.stringParam('value');
+        if (raw.isNotEmpty) {
+          try {
+            state.returnValue = _evalExpr(raw, state.variables);
+          } on FormatException catch (e) {
+            onError?.call('表达式错误：${e.message}');
+            stop();
+          }
+        } else {
+          state.returnValue = '';
+        }
+        state.loopSignal = _LoopSignal.returnSignal;
+        break;
+
+      case ActionKind.calcVar:
+        try {
+          final value = _evalExpr(action.stringParam('expr'), state.variables);
+          state.variables[action.stringParam('name')] = value;
+        } on FormatException catch (e) {
+          onError?.call('表达式错误：${e.message}');
+          stop();
+        }
+        break;
     }
+  }
+
+  Map<String, _FunctionDef> _functionsFrom(List<AutomationAction> actions) {
+    final out = <String, _FunctionDef>{};
+    for (final a in actions) {
+      if (a.kind != ActionKind.funcDef) continue;
+      final name = a.stringParam('name').trim();
+      if (name.isEmpty) continue;
+      final params = a
+          .stringParam('params')
+          .split(RegExp(r'\s+'))
+          .where((s) => s.isNotEmpty)
+          .toList();
+      out[name] = _FunctionDef(params, a.body);
+    }
+    return out;
+  }
+
+  Future<void> _callFunc(AutomationAction action, _RunState state,
+      double speedMultiplier, int depth) async {
+    final name = action.stringParam('name').trim();
+    final func = state.functions[name];
+    if (func == null) {
+      onError?.call('未定义函数：$name');
+      stop();
+      return;
+    }
+    if (depth >= _maxCallDepth) {
+      onError?.call('函数调用层级过深：$name');
+      stop();
+      return;
+    }
+    final rawArgs = action
+        .stringParam('args')
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final values = <String>[];
+    try {
+      for (final raw in rawArgs) {
+        values.add(_evalExpr(raw, state.variables));
+      }
+    } on FormatException catch (e) {
+      onError?.call('表达式错误：${e.message}');
+      stop();
+      return;
+    }
+    final child = _RunState()..functions = state.functions;
+    for (var i = 0; i < func.params.length; i++) {
+      child.variables[func.params[i]] = i < values.length ? values[i] : '';
+    }
+    await _runActions(func.body, child, speedMultiplier, depth + 1);
+    if (_status == ExecutionStatus.idle) return;
+    if (child.returnValue.isNotEmpty) {
+      state.variables['result'] = child.returnValue;
+    }
+  }
+
+  String _evalExpr(String input, Map<String, String> vars) {
+    final tokens = _tokenizeExpr(input);
+    if (tokens.isEmpty) return '';
+    final parser = _ExprParser(tokens, vars);
+    final value = parser.parse();
+    return _numText(value);
+  }
+
+  static num _asNum(dynamic value) {
+    if (value is num) return value;
+    final parsed = num.tryParse(value.toString().trim());
+    if (parsed == null) throw FormatException('不是数字：$value');
+    return parsed;
+  }
+
+  static String _numText(dynamic value) {
+    if (value is num) {
+      if (value == value.roundToDouble()) return value.round().toString();
+      return value.toString();
+    }
+    return value.toString();
+  }
+
+  List<String> _tokenizeExpr(String input) {
+    final out = <String>[];
+    final buffer = StringBuffer();
+    void flush() {
+      if (buffer.isNotEmpty) {
+        out.add(buffer.toString());
+        buffer.clear();
+      }
+    }
+
+    var i = 0;
+    while (i < input.length) {
+      final ch = input[i];
+      if (ch == "'" || ch == '"') {
+        final quote = ch;
+        flush();
+        i++;
+        final text = StringBuffer();
+        while (i < input.length && input[i] != quote) {
+          text.write(input[i]);
+          i++;
+        }
+        if (i >= input.length) throw const FormatException('字符串缺少结束引号');
+        i++;
+        out.add("'$text'");
+        continue;
+      }
+      if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+        flush();
+        i++;
+        continue;
+      }
+      if ('+-*/%()'.contains(ch)) {
+        flush();
+        out.add(ch);
+        i++;
+        continue;
+      }
+      buffer.write(ch);
+      i++;
+    }
+    flush();
+    return out;
   }
 
   Future<void> _clickAt(int x, int y, _RunState state, int depth) async {
@@ -609,7 +784,11 @@ class ActionExecutor {
       await _interruptibleDelay(intervalMs);
     }
     if (_status != ExecutionStatus.idle) {
-      onError?.call('未找到图像：$name');
+      final score = vision.lastBestScore;
+      final detail = score == null
+          ? ''
+          : '（最高相似度 ${score.toStringAsFixed(2)}）';
+      onError?.call('未找到图像：$name$detail');
       stop();
     }
   }
@@ -849,10 +1028,97 @@ class _RunState {
   int deadlineMs = 0;
   int loopSignal = _LoopSignal.none;
   final Map<String, String> variables = {};
+  Map<String, _FunctionDef> functions = const {};
+  String returnValue = '';
+}
+
+class _FunctionDef {
+  final List<String> params;
+  final List<AutomationAction> body;
+  const _FunctionDef(this.params, this.body);
 }
 
 class _LoopSignal {
   static const int none = 0;
   static const int breakLoop = 1;
   static const int continueLoop = 2;
+  static const int returnSignal = 3;
+}
+
+class _ExprParser {
+  _ExprParser(this.tokens, this.vars);
+
+  final List<String> tokens;
+  final Map<String, String> vars;
+  int pos = 0;
+
+  dynamic parse() {
+    final value = _addSub();
+    if (pos < tokens.length) {
+      throw FormatException('无法解析：${tokens[pos]}');
+    }
+    return value;
+  }
+
+  dynamic _addSub() {
+    var left = _mulDiv();
+    while (pos < tokens.length && (tokens[pos] == '+' || tokens[pos] == '-')) {
+      final op = tokens[pos++];
+      final right = _mulDiv();
+      if (op == '+') {
+        if (left is num && right is num) {
+          left = left + right;
+        } else {
+          left = ActionExecutor._numText(left) + ActionExecutor._numText(right);
+        }
+      } else {
+        left = ActionExecutor._asNum(left) - ActionExecutor._asNum(right);
+      }
+    }
+    return left;
+  }
+
+  dynamic _mulDiv() {
+    var left = _unary();
+    while (pos < tokens.length &&
+        (tokens[pos] == '*' || tokens[pos] == '/' || tokens[pos] == '%')) {
+      final op = tokens[pos++];
+      final right = _unary();
+      final a = ActionExecutor._asNum(left);
+      final b = ActionExecutor._asNum(right);
+      if ((op == '/' || op == '%') && b == 0) {
+        throw const FormatException('除数不能为 0');
+      }
+      left = op == '*' ? a * b : op == '/' ? a / b : a % b;
+    }
+    return left;
+  }
+
+  dynamic _unary() {
+    if (pos < tokens.length && tokens[pos] == '-') {
+      pos++;
+      return -ActionExecutor._asNum(_unary());
+    }
+    return _primary();
+  }
+
+  dynamic _primary() {
+    if (pos >= tokens.length) throw const FormatException('表达式不完整');
+    final token = tokens[pos++];
+    if (token == '(') {
+      final value = _addSub();
+      if (pos >= tokens.length || tokens[pos] != ')') {
+        throw const FormatException('缺少右括号');
+      }
+      pos++;
+      return value;
+    }
+    if (token.startsWith("'")) {
+      return token.substring(1, token.length - 1);
+    }
+    final numValue = num.tryParse(token);
+    if (numValue != null) return numValue;
+    if (token == ')') throw const FormatException('多余的右括号');
+    return vars[token] ?? '';
+  }
 }

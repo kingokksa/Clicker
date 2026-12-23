@@ -49,7 +49,10 @@ class _Node {
       nodes.map((n) => n.toCommand()).toList();
 
   bool get isBlock =>
-      action == 'repeat_block' || action == 'if_block' || action == 'while_block';
+      action == 'repeat_block' ||
+      action == 'if_block' ||
+      action == 'while_block' ||
+      action == 'func_block';
 }
 
 const Map<String, String> _labels = {
@@ -85,6 +88,10 @@ const Map<String, String> _labels = {
   'click_image': '点击图像',
   'click_text': '点击文字',
   'click_element': '点击控件',
+  'func_block': '函数',
+  'call': '调用函数',
+  'return': '返回',
+  'calc': '计算变量',
 };
 
 const List<String> _addableActions = [
@@ -120,6 +127,10 @@ const List<String> _addableActions = [
   'click_image',
   'click_text',
   'click_element',
+  'func_block',
+  'call',
+  'return',
+  'calc',
 ];
 
 const List<String> _buttons = ['left', 'right', 'middle'];
@@ -276,6 +287,14 @@ class _ScriptBlockEditorState extends State<ScriptBlockEditor> {
         return _Node(action, {'text': '', 'timeoutMs': 5000}, [], []);
       case 'click_element':
         return _Node(action, {'name': '', 'timeoutMs': 5000}, [], []);
+      case 'func_block':
+        return _Node(action, {'name': 'myFunc', 'params': ''}, [], []);
+      case 'call':
+        return _Node(action, {'name': 'myFunc', 'args': ''}, [], []);
+      case 'return':
+        return _Node(action, {'value': ''}, [], []);
+      case 'calc':
+        return _Node(action, {'name': 'result', 'expr': 'count + 1'}, [], []);
       default:
         return _Node(action, {}, [], []);
     }
@@ -705,6 +724,23 @@ class _ScriptBlockEditorState extends State<ScriptBlockEditor> {
         return _wrap([
           _text(node, 'name', '控件名', width: 160),
           _num(node, 'timeoutMs', '超时ms'),
+        ]);
+      case 'func_block':
+        return _wrap([
+          _text(node, 'name', '函数名', width: 120),
+          _text(node, 'params', '参数（空格分隔）', width: 200),
+        ]);
+      case 'call':
+        return _wrap([
+          _text(node, 'name', '函数名', width: 120),
+          _text(node, 'args', '参数', width: 200),
+        ]);
+      case 'return':
+        return _wrap([_text(node, 'value', '返回值', width: 200)]);
+      case 'calc':
+        return _wrap([
+          _text(node, 'name', '变量', width: 100),
+          _text(node, 'expr', '表达式', width: 220),
         ]);
       default:
         return const SizedBox.shrink();

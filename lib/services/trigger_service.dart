@@ -61,6 +61,7 @@ class TriggerRule {
         'window' => '窗口 ${trigger['title'] ?? ''}',
         'file' => '文件存在 ${trigger['path'] ?? ''}',
         'hotkey' => '热键 ${trigger['hotkey'] ?? ''}',
+        'group' => '组合条件',
         _ => triggerType,
       };
 
@@ -201,9 +202,32 @@ class TriggerService extends ChangeNotifier {
   }
 
   Future<bool> _evaluate(TriggerRule rule) async {
-    final t = rule.trigger;
     try {
-      switch (rule.triggerType) {
+      if (rule.triggerType == 'group') {
+        final raw = rule.trigger['conditions'];
+        if (raw is! List || raw.isEmpty) return false;
+        final logic = (rule.trigger['logic'] as String? ?? 'and').toLowerCase();
+        final results = <bool>[];
+        for (final item in raw) {
+          if (item is! Map) continue;
+          final map = item.cast<String, dynamic>();
+          final type = map['type'] as String? ?? '';
+          final negate = map['negate'] == true;
+          final value = await _evalCondition(type, map);
+          results.add(negate ? !value : value);
+        }
+        if (results.isEmpty) return false;
+        return logic == 'or' ? results.any((e) => e) : results.every((e) => e);
+      }
+      return await _evalCondition(rule.triggerType, rule.trigger);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _evalCondition(String type, Map<String, dynamic> t) async {
+    try {
+      switch (type) {
         case 'image':
           final name = (t['name'] as String? ?? '').trim();
           if (name.isEmpty) return false;

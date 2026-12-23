@@ -1,6 +1,8 @@
 
 import 'dart:async';
 import 'dart:io';
+
+import 'package:flutter/services.dart';
 import '../models/clicker_config.dart';
 import '../models/macro_model.dart';
 import 'action_executor.dart';
@@ -39,6 +41,10 @@ class MacroService {
 
   ClickerConfig? Function()? getConfig;
 
+  static const MethodChannel _platformChannel =
+      MethodChannel('com.clicker.pro/platform');
+  int _selfHwnd = 0;
+
   MacroService(this._input, this._executor);
 
   MacroStatus get status => _playing ? MacroStatus.playing : _status;
@@ -71,6 +77,7 @@ class MacroService {
           onError?.call('录制被系统中断');
         }
       };
+      _selfHwnd = await _resolveSelfHwnd();
       final success = await winInput.startJournalRecording();
       if (!success) {
         _status = MacroStatus.idle;
@@ -165,6 +172,40 @@ class MacroService {
     }
   }
 
+  Future<int> _resolveSelfHwnd() async {
+    if (!Platform.isWindows) return 0;
+    try {
+      final list = await _platformChannel.invokeMethod('enumerateWindows');
+      if (list is List) {
+        for (final item in list) {
+          if (item is! Map) continue;
+          final title = (item['title'] as String?) ?? '';
+          if (title == 'Clicker' || title.startsWith('Clicker')) {
+            return (item['hwnd'] as num?)?.toInt() ?? 0;
+          }
+        }
+      }
+    } catch (_) {}
+    return 0;
+  }
+
+  bool _isSelfPoint(int x, int y) {
+    final hwnd = _selfHwnd;
+    if (hwnd == 0) return false;
+    if (Platform.isWindows) {
+      _platformChannel.invokeMethod<Map>('windowAtPoint', [x, y]).then((res) {
+        final hit = (res?['hwnd'] as num?)?.toInt() ?? 0;
+        _lastSelfHit = hit == hwnd;
+      }).catchError((Object _) {
+        _lastSelfHit = false;
+        return <String, dynamic>{};
+      });
+    }
+    return _lastSelfHit;
+  }
+
+  bool _lastSelfHit = false;
+
   void _handleJournalEvent(Map<String, dynamic> data) {
     if (_status != MacroStatus.recording) return;
 
@@ -189,6 +230,12 @@ class MacroService {
       final msg = data['message'] as int? ?? 0;
       final x = data['x'] as int? ?? 0;
       final y = data['y'] as int? ?? 0;
+      final self = _isSelfPoint(x, y);
+      if (self && (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN)) {
+        _ignoreUntilMs = DateTime.now().millisecondsSinceEpoch + 300;
+        return;
+      }
+      if (DateTime.now().millisecondsSinceEpoch < _ignoreUntilMs) return;
 
       if (msg == WM_LBUTTONDOWN) {
         if (!_heldMouseButtons.contains('left')) {
@@ -234,6 +281,8 @@ class MacroService {
       }
     }
   }
+
+  int _ignoreUntilMs = 0;
 
   static const int WM_KEYDOWN = 0x0100;
   static const int WM_KEYUP = 0x0101;

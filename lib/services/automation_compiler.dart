@@ -363,6 +363,29 @@ class AutomationCompiler {
           'name': p['name'] ?? '',
           'timeoutMs': _int(p['timeoutMs'], 5000),
         });
+      case 'func_block':
+        return AutomationAction(
+          ActionKind.funcDef,
+          params: {
+            'name': p['name'] ?? '',
+            'params': p['params'] ?? '',
+          },
+          body: fromScriptCommands(_body(p), depth: depth + 1),
+        );
+      case 'call':
+        return AutomationAction(ActionKind.callFunc, params: {
+          'name': p['name'] ?? '',
+          'args': p['args'] ?? '',
+        });
+      case 'return':
+        return AutomationAction(ActionKind.returnFunc, params: {
+          'value': p['value'] ?? '',
+        });
+      case 'calc':
+        return AutomationAction(ActionKind.calcVar, params: {
+          'name': p['name'] ?? '',
+          'expr': p['expr'] ?? '',
+        });
       case 'play_macro':
         return AutomationAction(ActionKind.playMacro, params: {
           'target': p['target'] ?? '',

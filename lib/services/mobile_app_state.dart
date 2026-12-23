@@ -83,6 +83,8 @@ class MobileAppState extends ChangeNotifier {
   String get clickError => _clickError;
   bool get isInitialized => _isInitialized;
   List<ScriptModel> get automations => List.unmodifiable(_automations);
+  ScriptEngine get scriptEngine => _scriptEngine;
+
   ScriptStatus get scriptStatus => _scriptEngine.status;
   bool get scriptEngineEnabled => _clickerConfig.scriptEngineEnabled;
   List<String> get profiles => List.unmodifiable(_profiles);
