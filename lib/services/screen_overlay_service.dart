@@ -149,12 +149,19 @@ class ScreenOverlayService {
     }
   }
 
+  bool _detectionActive = false;
+
+  bool get detectionActive => _detectionActive;
+
+  bool get canShowDetection =>
+      !_overlayActive || _detectionActive;
+
   Future<void> showDetectionBoxes(List<Map<String, dynamic>> boxes) async {
     try {
       await _channel.invokeMethod('showDetectionBoxes', [boxes]);
-      _overlayActive = true;
+      _detectionActive = true;
     } on PlatformException {
-      _overlayActive = false;
+      _detectionActive = false;
     }
   }
 
@@ -166,8 +173,8 @@ class ScreenOverlayService {
 
   Future<void> hideDetectionBoxes() async {
     try {
-      await _channel.invokeMethod('stopOverlay');
-      _overlayActive = false;
+      await _channel.invokeMethod('hideDetectionOverlay');
+      _detectionActive = false;
     } on PlatformException {}
   }
 

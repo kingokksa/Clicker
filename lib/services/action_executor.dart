@@ -952,6 +952,7 @@ class ActionExecutor {
     }
     if (hwnd != 0) {
       _input.setBackgroundMode(true, hwnd: hwnd);
+      VisionService.instance.setCaptureWindow(hwnd);
     }
   }
 
@@ -1000,6 +1001,7 @@ class ActionExecutor {
   void _releaseAllKeys() {
     if (_input is WindowsInput) {
       _input.setBackgroundMode(false);
+      VisionService.instance.setCaptureWindow(0);
     }
     for (final key in _heldKeys.toList()) {
       _input.keyRelease(key);

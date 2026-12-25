@@ -20,9 +20,11 @@ import 'services/plugins/navigate_plugin.dart';
 import 'services/plugins/trigger_plugin.dart';
 import 'services/system_tray_service.dart';
 import 'services/app_logger.dart';
+import 'services/launch_service.dart';
 
-void main() async {
+void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  LaunchService.parseArgs(args);
   await AppLogger.instance.init();
 
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {

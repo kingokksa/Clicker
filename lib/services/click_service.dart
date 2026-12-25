@@ -12,6 +12,7 @@ import 'platform/platform_input.dart';
 import 'platform/windows_input.dart';
 import 'platform/android_input.dart';
 import 'key_alias_service.dart';
+import 'vision_service.dart';
 
 void _playSystemSound() {
   if (!Platform.isWindows) return;
@@ -211,6 +212,7 @@ class ClickService {
         _bgRunHwnd = _config.targetHwnd;
         _bgRunClientX = _config.targetClientX;
         _bgRunClientY = _config.targetClientY;
+        VisionService.instance.setCaptureWindow(_bgRunHwnd);
         return;
       }
       final found = await _findWindowByTitle(_config.targetWindowTitle);
@@ -219,10 +221,12 @@ class ClickService {
         _bgRunHwnd = found;
         _bgRunClientX = _config.targetClientX;
         _bgRunClientY = _config.targetClientY;
+        VisionService.instance.setCaptureWindow(_bgRunHwnd);
         onConfigChanged?.call(_config.copyWith(targetHwnd: found));
         _log('后台目标窗口已重建: $found');
         return;
       }
+      VisionService.instance.setCaptureWindow(0);
       _log('后台目标窗口已关闭，改为前台输入');
       onConfigChanged?.call(_config.copyWith(
         backgroundExecutionEnabled: false,
@@ -942,6 +946,7 @@ class ClickService {
 
     if (_input is WindowsInput) {
       (_input).setBackgroundMode(false);
+      VisionService.instance.setCaptureWindow(0);
     }
 
     onStatusChanged?.call(_status, _clickCount);

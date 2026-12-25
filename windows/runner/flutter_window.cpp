@@ -92,6 +92,76 @@ static double GetDouble(const flutter::EncodableValue& val) {
   return 0.0;
 }
 
+// When a background target window is set, capture its client area via PrintWindow
+// so occluded or minimized windows still produce pixels.
+static HWND g_capture_hwnd = nullptr;
+
+static void CaptureRegionBgra(int physX, int physY, int physW, int physH,
+                              std::vector<uint8_t>& out) {
+  out.assign(static_cast<size_t>(physW) * physH * 4, 0);
+  if (physW <= 0 || physH <= 0) return;
+  if (g_capture_hwnd && IsWindow(g_capture_hwnd)) {
+    RECT rc = {};
+    if (GetClientRect(g_capture_hwnd, &rc)) {
+      const int cw = rc.right - rc.left;
+      const int ch = rc.bottom - rc.top;
+      if (cw > 0 && ch > 0) {
+        HDC hdcScreen = GetDC(nullptr);
+        HDC hdcMem = CreateCompatibleDC(hdcScreen);
+        HBITMAP hBitmap = CreateCompatibleBitmap(hdcScreen, cw, ch);
+        HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
+        BOOL ok = PrintWindow(g_capture_hwnd, hdcMem, 2);
+        if (!ok) {
+          POINT pt = {0, 0};
+          ClientToScreen(g_capture_hwnd, &pt);
+          BitBlt(hdcMem, 0, 0, cw, ch, hdcScreen, pt.x, pt.y, SRCCOPY);
+        }
+        BITMAPINFOHEADER bi = {};
+        bi.biSize = sizeof(BITMAPINFOHEADER);
+        bi.biWidth = cw;
+        bi.biHeight = -ch;
+        bi.biPlanes = 1;
+        bi.biBitCount = 32;
+        bi.biCompression = BI_RGB;
+        std::vector<uint8_t> full(static_cast<size_t>(cw) * ch * 4);
+        GetDIBits(hdcMem, hBitmap, 0, ch, full.data(), (BITMAPINFO*)&bi, DIB_RGB_COLORS);
+        SelectObject(hdcMem, hOld);
+        DeleteObject(hBitmap);
+        DeleteDC(hdcMem);
+        ReleaseDC(nullptr, hdcScreen);
+        for (int y = 0; y < physH; y++) {
+          const int sy = physY + y;
+          if (sy < 0 || sy >= ch) continue;
+          for (int x = 0; x < physW; x++) {
+            const int sx = physX + x;
+            if (sx < 0 || sx >= cw) continue;
+            memcpy(&out[(static_cast<size_t>(y) * physW + x) * 4],
+                   &full[(static_cast<size_t>(sy) * cw + sx) * 4], 4);
+          }
+        }
+        return;
+      }
+    }
+  }
+  HDC hdcScreen = GetDC(nullptr);
+  HDC hdcMem = CreateCompatibleDC(hdcScreen);
+  HBITMAP hBitmap = CreateCompatibleBitmap(hdcScreen, physW, physH);
+  HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
+  BitBlt(hdcMem, 0, 0, physW, physH, hdcScreen, physX, physY, SRCCOPY);
+  BITMAPINFOHEADER bi = {};
+  bi.biSize = sizeof(BITMAPINFOHEADER);
+  bi.biWidth = physW;
+  bi.biHeight = -physH;
+  bi.biPlanes = 1;
+  bi.biBitCount = 32;
+  bi.biCompression = BI_RGB;
+  GetDIBits(hdcMem, hBitmap, 0, physH, out.data(), (BITMAPINFO*)&bi, DIB_RGB_COLORS);
+  SelectObject(hdcMem, hOld);
+  DeleteObject(hBitmap);
+  DeleteDC(hdcMem);
+  ReleaseDC(nullptr, hdcScreen);
+}
+
 static void _prepareBackgroundTarget(HWND hwnd, int x, int y, int fromScreen,
                                      LPARAM* lp, bool hoverFirst) {
   if (fromScreen) {
@@ -1623,43 +1693,46 @@ void CreateOverlayWindow(flutter::MethodChannel<flutter::EncodableValue>* channe
     h = GetSystemMetrics(SM_CYSCREEN);
   }
 
+  const bool detection = g_overlay.mode == OverlayMode::DetectionBox;
+  const DWORD exStyle = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW |
+      (detection ? (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) : 0);
   g_overlay.hwnd = CreateWindowExW(
-    WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW,
+    exStyle,
     kOverlayClassName, L"",
     WS_POPUP | WS_VISIBLE,
     x, y, w, h,
     nullptr, nullptr, GetModuleHandle(nullptr), nullptr);
 
-  // Make the whole window semi-transparent so it captures all clicks
-  // LWA_ALPHA: entire window is semi-transparent, clicks are NOT passed through
-  // Different alpha per mode:
-  //   Crosshair/WindowPick: alpha=30 (slight tint, crosshair visible)
-  //   AreaSelect: alpha=50 (moderate tint, selection rectangle visible)
-  BYTE alpha = 30;
-  if (g_overlay.mode == OverlayMode::AreaSelect) {
-    alpha = 50;
+  if (detection) {
+    SetLayeredWindowAttributes(g_overlay.hwnd, RGB(1, 1, 1), 0, LWA_COLORKEY);
+  } else {
+    BYTE alpha = 30;
+    if (g_overlay.mode == OverlayMode::AreaSelect) {
+      alpha = 50;
+    }
+    SetLayeredWindowAttributes(g_overlay.hwnd, 0, alpha, LWA_ALPHA);
   }
-  SetLayeredWindowAttributes(g_overlay.hwnd, 0, alpha, LWA_ALPHA);
 
   // Start repaint timer at 30fps
   SetTimer(g_overlay.hwnd, OVERLAY_TIMER_ID, 1000 / OVERLAY_FPS, nullptr);
 
-  // Show and focus - ensure overlay gets focus even when main window is minimized
-  ShowWindow(g_overlay.hwnd, SW_SHOWNORMAL);
-
-  // Force overlay to the foreground using multiple techniques
-  DWORD overlayTid = GetWindowThreadProcessId(g_overlay.hwnd, nullptr);
-  HWND fgWnd = GetForegroundWindow();
-  DWORD foregroundTid = GetWindowThreadProcessId(fgWnd, nullptr);
-  if (overlayTid != foregroundTid) {
-    AttachThreadInput(foregroundTid, overlayTid, TRUE);
-  }
-  SetForegroundWindow(g_overlay.hwnd);
+  ShowWindow(g_overlay.hwnd, SW_SHOWNOACTIVATE);
   SetWindowPos(g_overlay.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-  SetFocus(g_overlay.hwnd);
-  if (overlayTid != foregroundTid) {
-    AttachThreadInput(foregroundTid, overlayTid, FALSE);
+    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE);
+
+  if (!detection) {
+    // Picking overlays need foreground focus to receive clicks.
+    DWORD overlayTid = GetWindowThreadProcessId(g_overlay.hwnd, nullptr);
+    HWND fgWnd = GetForegroundWindow();
+    DWORD foregroundTid = GetWindowThreadProcessId(fgWnd, nullptr);
+    if (overlayTid != foregroundTid) {
+      AttachThreadInput(foregroundTid, overlayTid, TRUE);
+    }
+    SetForegroundWindow(g_overlay.hwnd);
+    SetFocus(g_overlay.hwnd);
+    if (overlayTid != foregroundTid) {
+      AttachThreadInput(foregroundTid, overlayTid, FALSE);
+    }
   }
 }
 
@@ -1993,27 +2066,8 @@ bool FlutterWindow::OnCreate() {
           int physW = static_cast<int>(std::ceil(w * dpiScale));
           int physH = static_cast<int>(std::ceil(h * dpiScale));
 
-          HDC hdcScreen = GetDC(nullptr);
-          HDC hdcMem = CreateCompatibleDC(hdcScreen);
-          HBITMAP hBitmap = CreateCompatibleBitmap(hdcScreen, physW, physH);
-          HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
-          BitBlt(hdcMem, 0, 0, physW, physH, hdcScreen, physX, physY, SRCCOPY);
-
-          BITMAPINFOHEADER bi = {};
-          bi.biSize = sizeof(BITMAPINFOHEADER);
-          bi.biWidth = physW;
-          bi.biHeight = -physH;
-          bi.biPlanes = 1;
-          bi.biBitCount = 32;
-          bi.biCompression = BI_RGB;
-
-          std::vector<uint8_t> physPixels(physW * physH * 4);
-          GetDIBits(hdcMem, hBitmap, 0, physH, physPixels.data(), (BITMAPINFO*)&bi, DIB_RGB_COLORS);
-
-          SelectObject(hdcMem, hOld);
-          DeleteObject(hBitmap);
-          DeleteDC(hdcMem);
-          ReleaseDC(nullptr, hdcScreen);
+          std::vector<uint8_t> physPixels;
+          CaptureRegionBgra(physX, physY, physW, physH, physPixels);
 
           // Check if captured data is all zeros
           int nonZeroCount = 0;
@@ -2072,27 +2126,8 @@ bool FlutterWindow::OnCreate() {
           int physW = static_cast<int>(std::ceil(w * dpiScale));
           int physH = static_cast<int>(std::ceil(h * dpiScale));
 
-          HDC hdcScreen = GetDC(nullptr);
-          HDC hdcMem = CreateCompatibleDC(hdcScreen);
-          HBITMAP hBitmap = CreateCompatibleBitmap(hdcScreen, physW, physH);
-          HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
-          BitBlt(hdcMem, 0, 0, physW, physH, hdcScreen, physX, physY, SRCCOPY);
-
-          BITMAPINFOHEADER bi = {};
-          bi.biSize = sizeof(BITMAPINFOHEADER);
-          bi.biWidth = physW;
-          bi.biHeight = -physH;
-          bi.biPlanes = 1;
-          bi.biBitCount = 32;
-          bi.biCompression = BI_RGB;
-
-          std::vector<uint8_t> physPixels(static_cast<size_t>(physW) * physH * 4);
-          GetDIBits(hdcMem, hBitmap, 0, physH, physPixels.data(), (BITMAPINFO*)&bi, DIB_RGB_COLORS);
-
-          SelectObject(hdcMem, hOld);
-          DeleteObject(hBitmap);
-          DeleteDC(hdcMem);
-          ReleaseDC(nullptr, hdcScreen);
+          std::vector<uint8_t> physPixels;
+          CaptureRegionBgra(physX, physY, physW, physH, physPixels);
 
           std::vector<uint8_t> sig(static_cast<size_t>(cols) * rows);
           for (int r = 0; r < rows; r++) {
@@ -2163,27 +2198,8 @@ bool FlutterWindow::OnCreate() {
           const int physW = static_cast<int>(std::ceil(w * dpiScale));
           const int physH = static_cast<int>(std::ceil(h * dpiScale));
 
-          HDC hdcScreen = GetDC(nullptr);
-          HDC hdcMem = CreateCompatibleDC(hdcScreen);
-          HBITMAP hBitmap = CreateCompatibleBitmap(hdcScreen, physW, physH);
-          HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
-          BitBlt(hdcMem, 0, 0, physW, physH, hdcScreen, physX, physY, SRCCOPY);
-
-          BITMAPINFOHEADER bi = {};
-          bi.biSize = sizeof(BITMAPINFOHEADER);
-          bi.biWidth = physW;
-          bi.biHeight = -physH;
-          bi.biPlanes = 1;
-          bi.biBitCount = 32;
-          bi.biCompression = BI_RGB;
-
-          std::vector<uint8_t> pixels(static_cast<size_t>(physW) * physH * 4);
-          GetDIBits(hdcMem, hBitmap, 0, physH, pixels.data(), (BITMAPINFO*)&bi, DIB_RGB_COLORS);
-
-          SelectObject(hdcMem, hOld);
-          DeleteObject(hBitmap);
-          DeleteDC(hdcMem);
-          ReleaseDC(nullptr, hdcScreen);
+          std::vector<uint8_t> pixels;
+          CaptureRegionBgra(physX, physY, physW, physH, pixels);
 
           const size_t total = static_cast<size_t>(physW) * physH;
           std::vector<uint8_t> mask(total, 0);
@@ -2322,6 +2338,16 @@ bool FlutterWindow::OnCreate() {
           result->Success(flutter::EncodableValue(true));
         } else if (call.method_name() == "stopOverlay") {
           DestroyOverlayWindow();
+          result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "hideDetectionOverlay") {
+          if (g_overlay.mode == OverlayMode::DetectionBox) {
+            DestroyOverlayWindow();
+          }
+          result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "setCaptureWindow") {
+          const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
+          int64_t hwnd = (args && !args->empty()) ? GetInt64(args->at(0)) : 0;
+          g_capture_hwnd = reinterpret_cast<HWND>(static_cast<intptr_t>(hwnd));
           result->Success(flutter::EncodableValue(true));
         } else if (call.method_name() == "showDetectionBoxes") {
           const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
@@ -2502,26 +2528,8 @@ bool FlutterWindow::OnCreate() {
           int physRegionH = static_cast<int>(std::ceil(regionH * dpiScale));
 
           // Capture the screen region (physical pixel coordinates)
-          HDC hdcScreen = GetDC(nullptr);
-          HDC hdcMem = CreateCompatibleDC(hdcScreen);
-          HBITMAP hBitmap = CreateCompatibleBitmap(hdcScreen, physRegionW, physRegionH);
-          HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
-          BitBlt(hdcMem, 0, 0, physRegionW, physRegionH, hdcScreen, physRegionX, physRegionY, SRCCOPY);
-
-          BITMAPINFOHEADER bi = {};
-          bi.biSize = sizeof(BITMAPINFOHEADER);
-          bi.biWidth = physRegionW;
-          bi.biHeight = -physRegionH;
-          bi.biPlanes = 1;
-          bi.biBitCount = 32;
-          bi.biCompression = BI_RGB;
-
-          std::vector<uint8_t> physRegionPixels(physRegionW * physRegionH * 4);
-          GetDIBits(hdcMem, hBitmap, 0, physRegionH, physRegionPixels.data(), (BITMAPINFO*)&bi, DIB_RGB_COLORS);
-          SelectObject(hdcMem, hOld);
-          DeleteObject(hBitmap);
-          DeleteDC(hdcMem);
-          ReleaseDC(nullptr, hdcScreen);
+          std::vector<uint8_t> physRegionPixels;
+          CaptureRegionBgra(physRegionX, physRegionY, physRegionW, physRegionH, physRegionPixels);
 
           // 降采样时直接转成灰度：后续 NCC 只在这一张上算
           std::vector<uint8_t> regionGray(static_cast<size_t>(regionW) * regionH);
@@ -2863,26 +2871,8 @@ bool FlutterWindow::OnCreate() {
           const int physW = static_cast<int>(std::ceil(w * dpiScale));
           const int physH = static_cast<int>(std::ceil(h * dpiScale));
 
-          HDC hdcScreen = GetDC(nullptr);
-          HDC hdcMem = CreateCompatibleDC(hdcScreen);
-          HBITMAP hBitmap = CreateCompatibleBitmap(hdcScreen, physW, physH);
-          HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
-          BitBlt(hdcMem, 0, 0, physW, physH, hdcScreen, physX, physY, SRCCOPY);
-
-          BITMAPINFOHEADER bi = {};
-          bi.biSize = sizeof(BITMAPINFOHEADER);
-          bi.biWidth = physW;
-          bi.biHeight = -physH;
-          bi.biPlanes = 1;
-          bi.biBitCount = 32;
-          bi.biCompression = BI_RGB;
-
-          std::vector<uint8_t> physPixels(static_cast<size_t>(physW) * physH * 4);
-          GetDIBits(hdcMem, hBitmap, 0, physH, physPixels.data(), (BITMAPINFO*)&bi, DIB_RGB_COLORS);
-          SelectObject(hdcMem, hOld);
-          DeleteObject(hBitmap);
-          DeleteDC(hdcMem);
-          ReleaseDC(nullptr, hdcScreen);
+          std::vector<uint8_t> physPixels;
+          CaptureRegionBgra(physX, physY, physW, physH, physPixels);
 
           const auto clusters = _colorClustersFromBgra(
               physPixels, physW, physH, hMin, hMax, sMin, vMin,
@@ -3080,26 +3070,8 @@ bool FlutterWindow::OnCreate() {
           int physOcrH = static_cast<int>(std::ceil(ocrH * dpiScale));
 
           // Capture the region as BGRA pixels (physical pixel coordinates)
-          HDC hdcScreen = GetDC(nullptr);
-          HDC hdcMem = CreateCompatibleDC(hdcScreen);
-          HBITMAP hBitmap = CreateCompatibleBitmap(hdcScreen, physOcrW, physOcrH);
-          HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
-          BitBlt(hdcMem, 0, 0, physOcrW, physOcrH, hdcScreen, physOcrX, physOcrY, SRCCOPY);
-
-          BITMAPINFOHEADER bi = {};
-          bi.biSize = sizeof(BITMAPINFOHEADER);
-          bi.biWidth = physOcrW;
-          bi.biHeight = -physOcrH; // top-down
-          bi.biPlanes = 1;
-          bi.biBitCount = 32;
-          bi.biCompression = BI_RGB;
-
-          std::vector<uint8_t> pixels(physOcrW * physOcrH * 4);
-          GetDIBits(hdcMem, hBitmap, 0, physOcrH, pixels.data(), (BITMAPINFO*)&bi, DIB_RGB_COLORS);
-          SelectObject(hdcMem, hOld);
-          DeleteObject(hBitmap);
-          DeleteDC(hdcMem);
-          ReleaseDC(nullptr, hdcScreen);
+          std::vector<uint8_t> pixels;
+          CaptureRegionBgra(physOcrX, physOcrY, physOcrW, physOcrH, pixels);
 
           // Convert BGRA to RGBA for SoftwareBitmap
           std::vector<uint8_t> rgba(physOcrW * physOcrH * 4);
@@ -3503,26 +3475,8 @@ bool FlutterWindow::OnCreate() {
             return;
           }
 
-          HDC hdcScreen = GetDC(nullptr);
-          HDC hdcMem = CreateCompatibleDC(hdcScreen);
-          HBITMAP hBitmap = CreateCompatibleBitmap(hdcScreen, ocrW, ocrH);
-          HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
-          BitBlt(hdcMem, 0, 0, ocrW, ocrH, hdcScreen, ocrX, ocrY, SRCCOPY);
-
-          BITMAPINFOHEADER bi = {};
-          bi.biSize = sizeof(BITMAPINFOHEADER);
-          bi.biWidth = ocrW;
-          bi.biHeight = -ocrH;
-          bi.biPlanes = 1;
-          bi.biBitCount = 32;
-          bi.biCompression = BI_RGB;
-
-          std::vector<uint8_t> pixels(ocrW * ocrH * 4);
-          GetDIBits(hdcMem, hBitmap, 0, ocrH, pixels.data(), (BITMAPINFO*)&bi, DIB_RGB_COLORS);
-          SelectObject(hdcMem, hOld);
-          DeleteObject(hBitmap);
-          DeleteDC(hdcMem);
-          ReleaseDC(nullptr, hdcScreen);
+          std::vector<uint8_t> pixels;
+          CaptureRegionBgra(ocrX, ocrY, ocrW, ocrH, pixels);
 
           std::string bmpPath = _ocrSaveTempBmp(pixels, ocrW, ocrH);
           if (bmpPath.empty()) {
@@ -3782,11 +3736,14 @@ bool FlutterWindow::OnCreate() {
           }
 
           // Capture screen region
-          HDC hdcScreen = GetDC(nullptr);
-          HDC hdcMem = CreateCompatibleDC(hdcScreen);
-          HBITMAP hBitmap = CreateCompatibleBitmap(hdcScreen, ssW, ssH);
-          HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
-          BitBlt(hdcMem, 0, 0, ssW, ssH, hdcScreen, ssX, ssY, SRCCOPY);
+          std::vector<uint8_t> topDown;
+          CaptureRegionBgra(ssX, ssY, ssW, ssH, topDown);
+          std::vector<uint8_t> pixels(static_cast<size_t>(ssW) * ssH * 4);
+          const size_t rowBytes = static_cast<size_t>(ssW) * 4;
+          for (int row = 0; row < ssH; row++) {
+            memcpy(&pixels[static_cast<size_t>(row) * rowBytes],
+                   &topDown[static_cast<size_t>(ssH - 1 - row) * rowBytes], rowBytes);
+          }
 
           // Save as BMP (PNG requires GDI+ or WIC, BMP is simpler and sufficient for template matching)
           BITMAPINFOHEADER bi = {};
@@ -3796,13 +3753,6 @@ bool FlutterWindow::OnCreate() {
           bi.biPlanes = 1;
           bi.biBitCount = 32;
           bi.biCompression = BI_RGB;
-
-          std::vector<uint8_t> pixels(ssW * ssH * 4);
-          GetDIBits(hdcMem, hBitmap, 0, ssH, pixels.data(), (BITMAPINFO*)&bi, DIB_RGB_COLORS);
-          SelectObject(hdcMem, hOld);
-          DeleteObject(hBitmap);
-          DeleteDC(hdcMem);
-          ReleaseDC(nullptr, hdcScreen);
 
           // Write BMP file
           std::wstring wFilePath(filePath.begin(), filePath.end());

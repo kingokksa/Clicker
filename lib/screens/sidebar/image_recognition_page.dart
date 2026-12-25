@@ -842,6 +842,13 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
           Icon(FluentIcons.image_pixel, size: 20, color: state.accentColor),
           const SizedBox(width: 10),
           const Text('图像识别', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          const Spacer(),
+          Text('识别遮罩', style: TextStyle(fontSize: 13, color: FluentTheme.of(context).resources.textFillColorSecondary)),
+          const SizedBox(width: 8),
+          ToggleSwitch(
+            checked: state.visionOverlayEnabled,
+            onChanged: (v) => state.setVisionOverlayEnabled(v),
+          ),
         ]),
         const SizedBox(height: 16),
 

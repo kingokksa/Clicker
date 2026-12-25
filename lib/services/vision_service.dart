@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'app_paths.dart';
+import 'vision_overlay_service.dart';
 import 'vision_plugin.dart';
 import 'vision_plugin_manager.dart';
 
@@ -19,6 +20,17 @@ class VisionService {
   static const List<double> defaultScales = <double>[1.0, 0.95, 1.05, 0.9, 1.1];
 
   double? lastBestScore;
+  int _captureHwnd = 0;
+
+  int get captureHwnd => _captureHwnd;
+
+  Future<void> setCaptureWindow(int hwnd) async {
+    if (_captureHwnd == hwnd) return;
+    _captureHwnd = hwnd;
+    try {
+      await _channel.invokeMethod('setCaptureWindow', [hwnd]);
+    } on PlatformException {} catch (_) {}
+  }
 
   static String _templateKeyOf(TemplateData template) {
     final cached = _templateKeys[template];
@@ -150,6 +162,7 @@ class VisionService {
           out.add(MatchResult(x: r.x, y: r.y, width: r.width, height: r.height, score: r.score));
           if (out.length >= limit) break;
         }
+        VisionOverlayService.instance.showMatches(out);
         return out;
       } catch (e) {
         debugPrint('[findImage] plugin异常: $e');
@@ -250,6 +263,7 @@ class VisionService {
       ));
     }
     lastBestScore = (best != null && best >= 0) ? best : null;
+    VisionOverlayService.instance.showMatches(out);
     return out;
   }
 
@@ -375,9 +389,12 @@ class VisionService {
         final result = await plugin.recognizeText(
           x: x, y: y, w: w, h: h, language: language,
         ).timeout(const Duration(seconds: 30));
-        if (result.lines.isNotEmpty) return result.lines;
+        if (result.lines.isNotEmpty) {
+          VisionOverlayService.instance.showOcrLines(result.lines);
+          return result.lines;
+        }
         if (result.text.isNotEmpty) {
-          return [
+          final lines = [
             OcrLine(
               text: result.text,
               x: result.x,
@@ -386,6 +403,8 @@ class VisionService {
               height: result.height,
             ),
           ];
+          VisionOverlayService.instance.showOcrLines(lines);
+          return lines;
         }
         return const <OcrLine>[];
       } catch (e) {
@@ -395,7 +414,7 @@ class VisionService {
 
     final fallback = await _ocrDirect(x, y, w, h, language);
     if (fallback == null || fallback.text.isEmpty) return const <OcrLine>[];
-    return [
+    final lines = [
       OcrLine(
         text: fallback.text,
         x: fallback.x,
@@ -404,6 +423,8 @@ class VisionService {
         height: fallback.height,
       ),
     ];
+    VisionOverlayService.instance.showOcrLines(lines);
+    return lines;
   }
 
   Future<Color?> getPixelColor(int x, int y) async {

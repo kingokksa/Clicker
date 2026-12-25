@@ -44,6 +44,8 @@ class MacroService {
   static const MethodChannel _platformChannel =
       MethodChannel('com.clicker.pro/platform');
   int _selfHwnd = 0;
+  int _recordScreenWidth = 0;
+  int _recordScreenHeight = 0;
 
   MacroService(this._input, this._executor);
 
@@ -61,6 +63,14 @@ class MacroService {
     _heldKeys.clear();
     _heldMouseButtons.clear();
     _recordStartMs = DateTime.now().millisecondsSinceEpoch;
+    try {
+      final size = await _input.getScreenSize();
+      _recordScreenWidth = size.width;
+      _recordScreenHeight = size.height;
+    } catch (_) {
+      _recordScreenWidth = 0;
+      _recordScreenHeight = 0;
+    }
 
     _status = MacroStatus.recording;
     onStatusChanged?.call(_status);
@@ -443,6 +453,8 @@ class MacroService {
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       name: name,
       events: List.from(_recordingBuffer),
+      screenWidth: _recordScreenWidth,
+      screenHeight: _recordScreenHeight,
     );
     _recordingBuffer.clear();
     _heldKeys.clear();
@@ -488,15 +500,47 @@ class MacroService {
 
     onStatusChanged?.call(MacroStatus.playing);
 
+    final scaled = await _scaleMacroToScreen(macro);
     final program = AutomationProgram(
       label: '宏 "${macro.name}"',
       kind: 'macro',
-      actions: AutomationCompiler.fromMacro(macro),
-      config: macro.executionConfig,
+      actions: AutomationCompiler.fromMacro(scaled),
+      config: scaled.executionConfig,
     );
 
     await _executor.run(program);
     _playing = false;
+  }
+
+  Future<MacroModel> _scaleMacroToScreen(MacroModel macro) async {
+    if (macro.screenWidth <= 0 || macro.screenHeight <= 0) return macro;
+    int width = macro.screenWidth;
+    int height = macro.screenHeight;
+    try {
+      final size = await _input.getScreenSize();
+      if (size.width > 0 && size.height > 0) {
+        width = size.width;
+        height = size.height;
+      }
+    } catch (_) {}
+    if (width == macro.screenWidth && height == macro.screenHeight) return macro;
+    final sx = width / macro.screenWidth;
+    final sy = height / macro.screenHeight;
+    int scaleX(int? value) => value == null ? 0 : (value * sx).round();
+    int scaleY(int? value) => value == null ? 0 : (value * sy).round();
+    final events = macro.events.map((e) {
+      if (e.type == MacroEventType.mouseMoveBy ||
+          e.type == MacroEventType.scroll) {
+        return e;
+      }
+      return e.copyWith(
+        x: e.x == null ? null : scaleX(e.x),
+        y: e.y == null ? null : scaleY(e.y),
+        endX: e.endX == null ? null : scaleX(e.endX),
+        endY: e.endY == null ? null : scaleY(e.endY),
+      );
+    }).toList();
+    return macro.copyWith(events: events);
   }
 
   void stopPlayback() {

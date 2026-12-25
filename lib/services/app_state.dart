@@ -11,6 +11,7 @@ import '../services/macro_service.dart';
 import '../services/hotkey_service.dart';
 import '../services/trigger_service.dart';
 import '../services/storage_service.dart';
+import '../services/launch_service.dart';
 import '../services/window_detect_service.dart';
 import '../services/script_engine.dart';
 import '../services/action_executor.dart';
@@ -21,6 +22,8 @@ import 'api/api_action.dart';
 import 'api/api_capabilities.dart';
 import 'api/api_server.dart';
 import '../services/vision_service.dart';
+import '../services/vision_overlay_service.dart';
+import '../services/local_storage.dart';
 import 'plugin/plugin_api.dart';
 import 'plugin/plugin_host.dart';
 import 'plugin/plugin_manager.dart';
@@ -63,6 +66,7 @@ class AppState extends ChangeNotifier {
   bool _minimizeToTray = true;
   bool _floatingAlwaysOnTop = true;
   bool _uiAnimations = true;
+  bool _visionOverlayEnabled = false;
   bool _macroRecordMouseMove = false;
   double _uiScale = 1.15;
 
@@ -98,6 +102,7 @@ class AppState extends ChangeNotifier {
   bool get hasAskedMinimizeToTray => _storage.hasAskedMinimizeToTray;
   bool get floatingAlwaysOnTop => _floatingAlwaysOnTop;
   bool get uiAnimations => _uiAnimations;
+  bool get visionOverlayEnabled => _visionOverlayEnabled;
   bool get macroRecordMouseMove => _macroRecordMouseMove;
   double get uiScale => _uiScale;
   ClickService get clickService => _clickService;
@@ -134,6 +139,23 @@ class AppState extends ChangeNotifier {
   bool get isWindowDetectRunning => _windowDetectService.isRunning;
   ScriptStatus get scriptStatus => _scriptEngine.status;
 
+  void _handleLaunchIntent() {
+    final name = LaunchService.takePendingRun();
+    if (name == null) return;
+    Future.delayed(const Duration(milliseconds: 800), () {
+      if (_automations.isEmpty) return;
+      ScriptModel? target;
+      for (final a in _automations) {
+        if (a.name == name || a.id == name) {
+          target = a;
+          break;
+        }
+      }
+      target ??= _automations.where((a) => a.name.contains(name)).firstOrNull;
+      if (target != null) runAutomation(target);
+    });
+  }
+
   Future<void> init() async {
     try {
       _storage = StorageService();
@@ -158,6 +180,8 @@ class AppState extends ChangeNotifier {
       _minimizeToTray = _storage.minimizeToTray;
       _floatingAlwaysOnTop = _storage.floatingAlwaysOnTop;
       _uiAnimations = _storage.uiAnimations;
+      _visionOverlayEnabled = LocalStorage.instance.getBool('vision_overlay') ?? false;
+      VisionOverlayService.instance.enabled = _visionOverlayEnabled;
       _macroRecordMouseMove = _storage.macroRecordMouseMove;
       _uiScale = _storage.uiScale;
       _profiles = _storage.listProfiles();
@@ -347,6 +371,7 @@ class AppState extends ChangeNotifier {
       _automations = await _storage.loadAllAutomations();
 
       await _reregisterAutomationHotkeys();
+      _handleLaunchIntent();
 
       PluginHost.instance.setServices(PluginHostServices(
         mouseDown: (x, y, button) =>
@@ -600,6 +625,13 @@ class AppState extends ChangeNotifier {
   void setUiAnimations(bool value) {
     _uiAnimations = value;
     _storage.setUiAnimations(value);
+    notifyListeners();
+  }
+
+  void setVisionOverlayEnabled(bool value) {
+    _visionOverlayEnabled = value;
+    VisionOverlayService.instance.enabled = value;
+    LocalStorage.instance.setBool('vision_overlay', value);
     notifyListeners();
   }
 

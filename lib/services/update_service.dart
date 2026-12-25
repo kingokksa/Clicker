@@ -152,10 +152,19 @@ class UpdateService extends ChangeNotifier {
   Future<bool> _verifyChecksum(
       String filePath, String downloadUrl, String checksumUrl) async {
     try {
-      final response = await http
-          .get(Uri.parse(checksumUrl))
-          .timeout(const Duration(seconds: 15));
-      if (response.statusCode != 200) return false;
+      http.Response? response;
+      for (final candidate in _candidateUrls(checksumUrl)) {
+        try {
+          final res = await http
+              .get(Uri.parse(candidate))
+              .timeout(const Duration(seconds: 15));
+          if (res.statusCode == 200) {
+            response = res;
+            break;
+          }
+        } catch (_) {}
+      }
+      if (response == null || response.statusCode != 200) return false;
       final fileName = Uri.parse(downloadUrl).pathSegments.last;
       String? expected;
       for (final line in const LineSplitter().convert(response.body)) {
@@ -176,6 +185,72 @@ class UpdateService extends ChangeNotifier {
     }
   }
 
+  List<String> _candidateUrls(String url) {
+    const mirrors = [
+      'https://ghfast.top/',
+      'https://gh-proxy.com/',
+      'https://ghproxy.net/',
+    ];
+    return [
+      url,
+      for (final m in mirrors) if (url.startsWith('https://github.com/')) '$m$url',
+    ];
+  }
+
+  Future<bool> _downloadWithFallback(String url, String partPath) async {
+    final candidates = _candidateUrls(url);
+    final partFile = File(partPath);
+    for (final candidate in candidates) {
+      try {
+        final result = await _downloadOnce(candidate, partFile);
+        if (result) return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  Future<bool> _downloadOnce(String url, File partFile) async {
+    int existing = 0;
+    if (await partFile.exists()) {
+      existing = await partFile.length();
+    }
+    final client = http.Client();
+    try {
+      final request = http.Request('GET', Uri.parse(url));
+      if (existing > 0) {
+        request.headers['Range'] = 'bytes=$existing-';
+      }
+      final response = await client.send(request).timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200 && response.statusCode != 206) {
+        _updateError = '下载失败 (${response.statusCode})';
+        return false;
+      }
+      var downloaded = response.statusCode == 206 ? existing : 0;
+      final contentLength = response.contentLength ?? 0;
+      final total = contentLength > 0 ? downloaded + contentLength : 0;
+      final sink = partFile.openWrite(
+        mode: response.statusCode == 206 ? FileMode.append : FileMode.write,
+      );
+      var lastNotify = DateTime.now();
+      await for (final chunk in response.stream) {
+        sink.add(chunk);
+        downloaded += chunk.length;
+        if (total > 0) {
+          _downloadProgress = downloaded / total;
+        }
+        final now = DateTime.now();
+        if (now.difference(lastNotify).inMilliseconds >= 100) {
+          lastNotify = now;
+          notifyListeners();
+        }
+      }
+      await sink.close();
+      return true;
+    } finally {
+      client.close();
+    }
+  }
+
   Future<bool> downloadAndInstall() async {
     if (!Platform.isWindows) return false;
     if (_downloading || _downloadUrl.isEmpty) return false;
@@ -188,30 +263,22 @@ class UpdateService extends ChangeNotifier {
       final appDir = await AppPaths.getAppDir();
       final tempDir = await AppPaths.getTempDir();
       final zipPath = '$tempDir${Platform.pathSeparator}update.zip';
+      final partPath = '$zipPath.part';
       final extractDir = '$tempDir${Platform.pathSeparator}update_extract';
 
-      final request = http.Request('GET', Uri.parse(_downloadUrl));
-      final response = await request.send();
-      if (response.statusCode != 200) {
-        _updateError = '下载失败 (${response.statusCode})';
+      final ok = await _downloadWithFallback(_downloadUrl, partPath);
+      if (!ok) {
+        _updateError = _updateError.isEmpty ? '下载失败' : _updateError;
         _downloading = false;
         notifyListeners();
         return false;
       }
-
-      final contentLength = response.contentLength ?? 0;
-      int downloaded = 0;
-      final sink = File(zipPath).openWrite();
-
-      await for (final chunk in response.stream) {
-        sink.add(chunk);
-        downloaded += chunk.length;
-        if (contentLength > 0) {
-          _downloadProgress = downloaded / contentLength;
+      try {
+        final partFile = File(partPath);
+        if (await partFile.exists()) {
+          await partFile.rename(zipPath);
         }
-        notifyListeners();
-      }
-      await sink.close();
+      } catch (_) {}
 
       if (_checksumUrl.isNotEmpty) {
         final valid = await _verifyChecksum(zipPath, _downloadUrl, _checksumUrl);

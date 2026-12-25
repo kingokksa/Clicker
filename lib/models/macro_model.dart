@@ -141,6 +141,8 @@ class MacroModel {
   String backgroundTargetWindowTitle;
   bool soundEnabled;
   bool enabled;
+  int screenWidth;
+  int screenHeight;
 
   MacroModel({
     required this.id,
@@ -157,6 +159,8 @@ class MacroModel {
     this.backgroundTargetWindowTitle = '',
     this.soundEnabled = true,
     this.enabled = true,
+    this.screenWidth = 0,
+    this.screenHeight = 0,
   })  : events = events ?? [],
         createdAt = createdAt ?? DateTime.now();
 
@@ -210,6 +214,8 @@ class MacroModel {
       backgroundTargetWindowTitle: json['backgroundTargetWindowTitle'] ?? '',
       soundEnabled: json['soundEnabled'] ?? true,
       enabled: json['enabled'] ?? true,
+      screenWidth: json['screenWidth'] ?? 0,
+      screenHeight: json['screenHeight'] ?? 0,
     );
   }
 
@@ -228,6 +234,8 @@ class MacroModel {
         'backgroundTargetWindowTitle': backgroundTargetWindowTitle,
         if (!soundEnabled) 'soundEnabled': soundEnabled,
         if (!enabled) 'enabled': enabled,
+        if (screenWidth > 0) 'screenWidth': screenWidth,
+        if (screenHeight > 0) 'screenHeight': screenHeight,
       };
 
   String toJsonString() => jsonEncode(toJson());
@@ -249,6 +257,8 @@ class MacroModel {
     String? backgroundTargetWindowTitle,
     bool? soundEnabled,
     bool? enabled,
+    int? screenWidth,
+    int? screenHeight,
   }) {
     return MacroModel(
       id: id,
@@ -265,6 +275,8 @@ class MacroModel {
       backgroundTargetWindowTitle: backgroundTargetWindowTitle ?? this.backgroundTargetWindowTitle,
       soundEnabled: soundEnabled ?? this.soundEnabled,
       enabled: enabled ?? this.enabled,
+      screenWidth: screenWidth ?? this.screenWidth,
+      screenHeight: screenHeight ?? this.screenHeight,
     );
   }
 
