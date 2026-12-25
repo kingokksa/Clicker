@@ -16,11 +16,14 @@ import '../../services/image_import_service.dart';
 import '../../services/vision_plugin.dart';
 import '../../services/vision_plugin_manager.dart';
 import '../../services/app_paths.dart';
+import '../../widgets/background_window_selector.dart';
 import '../../widgets/debounced_text_box.dart';
 import '../../widgets/click_settings_panel.dart';
 import '../../models/click_settings.dart';
 import '../../services/screen_overlay_service.dart';
 import '../../services/key_alias_service.dart';
+import '../../services/plugin/plugin_manager.dart';
+import '../../services/platform/windows_input.dart';
 import '../../models/execution_config.dart';
 import '../../models/script_model.dart';
 import 'automation_page.dart';
@@ -529,7 +532,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
                       'confidence': d.score,
                       'class_name': d.label ?? '',
                     }).toList();
-                    ScreenOverlayService.instance.showDetectionBoxes(boxes);
+                    _showOverlayBoxes(boxes);
                   }
                 } else if (trigger.showTrackingBox) {
                   ScreenOverlayService.instance.hideDetectionBoxes();
@@ -556,7 +559,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
                     'confidence': d.score,
                     'class_name': d.label ?? '',
                   }).toList();
-                  ScreenOverlayService.instance.showDetectionBoxes(boxes);
+                  _showOverlayBoxes(boxes);
                 }
               } else if (trigger.showTrackingBox) {
                 ScreenOverlayService.instance.hideDetectionBoxes();
@@ -716,6 +719,32 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
     }
   }
 
+  Future<void> _showOverlayBoxes(List<Map<String, dynamic>> boxes) async {
+    final origin = await _vision.captureOrigin();
+    if (origin.$1 != 0 || origin.$2 != 0) {
+      for (final b in boxes) {
+        b['x'] = ((b['x'] as num?)?.toInt() ?? 0) + origin.$1;
+        b['y'] = ((b['y'] as num?)?.toInt() ?? 0) + origin.$2;
+      }
+    }
+    await ScreenOverlayService.instance.showDetectionBoxes(boxes);
+  }
+
+  Future<void> _clickCapturePoint(int x, int y, {int button = 0}) async {
+    final state = context.read<AppState>();
+    final hwnd = state.backgroundHwnd;
+    final useBg = Platform.isWindows &&
+        hwnd != 0 &&
+        state.clickerConfig.backgroundExecutionEnabled &&
+        PluginManager.instance.isEnabled('background_execution');
+    if (useBg) {
+      await _platformChannel.invokeMethod('backgroundClick', [hwnd, x, y, button, 0]);
+    } else {
+      final p = await _vision.captureToScreenPoint(x, y);
+      await _platformChannel.invokeMethod('sendClick', [p.$1, p.$2, button]);
+    }
+  }
+
   Future<void> _executeTriggerAction(_TriggerEntry trigger) async {
     switch (trigger.actionType) {
       case _TriggerActionType.click:
@@ -727,14 +756,14 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
           debugPrint('[触发动作] click 坐标未设置，回落到区域中心');
         }
         debugPrint('[触发动作] click ($ax, $ay)');
-        await _platformChannel.invokeMethod('sendClick', [ax, ay, 0]);
+        await _clickCapturePoint(ax, ay);
         break;
       case _TriggerActionType.clickTargetCenter:
         final det = _lastDetectionResults[trigger.id];
         final cx = det != null ? trigger.x + det.centerX : trigger.x + trigger.w ~/ 2;
         final cy = det != null ? trigger.y + det.centerY : trigger.y + trigger.h ~/ 2;
         debugPrint('[触发动作] clickTargetCenter region=(${trigger.x},${trigger.y},${trigger.w},${trigger.h}) det=$det => ($cx, $cy)');
-        await _platformChannel.invokeMethod('sendClick', [cx, cy, 0]);
+        await _clickCapturePoint(cx, cy);
         break;
       case _TriggerActionType.keyPress:
         if (trigger.actionKey.isNotEmpty) {
@@ -746,15 +775,30 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
               await context.read<AppState>().platformInput.mouseScroll(
                   dy: button == 'scrollUp' ? 1 : -1);
             } else if (idx != null) {
-              await _platformChannel.invokeMethod('sendClick', [trigger.actionX, trigger.actionY, idx]);
+              await _clickCapturePoint(trigger.actionX, trigger.actionY, button: idx);
             } else {
+              final p = await _vision.captureToScreenPoint(
+                  trigger.actionX, trigger.actionY);
               await context.read<AppState>().platformInput.mouseClick(
-                  x: trigger.actionX, y: trigger.actionY, button: button);
+                  x: p.$1, y: p.$2, button: button);
             }
           } else {
-            final input = context.read<AppState>().platformInput;
-            await input.keyPress(spec);
-            await input.keyRelease(spec);
+            final state = context.read<AppState>();
+            final input = state.platformInput;
+            final hwnd = state.backgroundHwnd;
+            final useBg = Platform.isWindows &&
+                hwnd != 0 &&
+                state.clickerConfig.backgroundExecutionEnabled &&
+                PluginManager.instance.isEnabled('background_execution');
+            var sent = false;
+            if (useBg && input is WindowsInput) {
+              sent = await input.backgroundKeyAt(hwnd, spec, true);
+              await input.backgroundKeyAt(hwnd, spec, false);
+            }
+            if (!sent) {
+              await input.keyPress(spec);
+              await input.keyRelease(spec);
+            }
           }
         }
         break;
@@ -787,13 +831,11 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
   }
 
   Future<(int, int, int, int)?> _startAreaSelect() async {
-    final result = await ScreenOverlayService.instance.startAreaSelect();
-    return result;
+    return _vision.pickCaptureArea();
   }
 
   Future<(int, int)?> _startPick() async {
-    final result = await ScreenOverlayService.instance.startPick();
-    return result;
+    return _vision.pickCapturePoint();
   }
 
   Future<TemplateData?> _captureTemplate() async {
@@ -850,7 +892,9 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
             onChanged: (v) => state.setVisionOverlayEnabled(v),
           ),
         ]),
-        const SizedBox(height: 16),
+        const SizedBox(height: 10),
+        const BackgroundWindowSelector(),
+        const SizedBox(height: 14),
 
         Row(children: [
           _tabChip('条件触发', _selectedTab == 0, () => setState(() => _selectedTab = 0)),
@@ -2524,7 +2568,7 @@ class _ImageTestTabState extends State<_ImageTestTab> {
   static const _operationNames = ['模板匹配', '文字识别', '目标检测'];
 
   Future<void> _pickRegion() async {
-    final sel = await ScreenOverlayService.instance.startAreaSelect();
+    final sel = await VisionService.instance.pickCaptureArea();
     if (sel == null || !mounted) return;
     final (x1, y1, x2, y2) = sel;
     setState(() {
@@ -3178,7 +3222,7 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
             Expanded(child: Text('($_x, $_y) ${_w}x$_h', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: FluentTheme.of(context).resources.systemFillColorSuccess))),
             Button(
               onPressed: () async {
-                final sel = await ScreenOverlayService.instance.startAreaSelect();
+                final sel = await VisionService.instance.pickCaptureArea();
                 if (sel != null && mounted) {
                   final (sx, sy, sx2, sy2) = sel;
                   setState(() {

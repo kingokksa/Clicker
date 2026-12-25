@@ -9,7 +9,6 @@ import '../../services/image_import_service.dart';
 import '../../services/navigation_service.dart';
 import '../../services/plugins/navigate_plugin.dart';
 import '../../services/screen_monitor_service.dart';
-import '../../services/screen_overlay_service.dart';
 import '../../services/vision_service.dart';
 import '../../widgets/debounced_double_box.dart';
 import '../../widgets/debounced_text_box.dart';
@@ -506,7 +505,7 @@ class NavigatePage extends StatelessWidget {
   }
 
   Future<(int, int, int, int)?> _selectArea() async {
-    final area = await ScreenOverlayService.instance.startAreaSelect();
+    final area = await VisionService.instance.pickCaptureArea();
     if (area == null) return null;
     final (x1, y1, x2, y2) = area;
     final x = x1 < x2 ? x1 : x2;

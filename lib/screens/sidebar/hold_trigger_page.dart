@@ -4,8 +4,8 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../models/hold_trigger_key.dart';
-import '../../models/clicker_config.dart';
 import '../../services/app_state.dart';
+import '../../services/plugin/plugin_manager.dart';
 import '../../services/screen_overlay_service.dart';
 import '../../widgets/debounced_text_box.dart';
 
@@ -33,6 +33,14 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
           const SizedBox(width: 10),
           const Text('按住触发', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const Spacer(),
+          Text('按住 ${state.hotkeyConfig.holdTrigger} 连点', style: const TextStyle(fontSize: 12)),
+          const SizedBox(width: 6),
+          ToggleSwitch(
+            checked: state.clickerConfig.holdTriggerEnabled,
+            onChanged: (v) => state.setClickerConfig(
+                state.clickerConfig.copyWith(holdTriggerEnabled: v)),
+          ),
+          const SizedBox(width: 12),
           Button(onPressed: _addNewKey, child: const Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(FluentIcons.add, size: 12),
             SizedBox(width: 6),
@@ -117,7 +125,7 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
             Text(actionDesc, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13,
               color: key.enabled ? null : (FluentTheme.of(context).resources.textFillColorDisabled))),
             const SizedBox(height: 2),
-            Text('间隔 ${key.intervalMs.toInt()}ms${key.backgroundMode ? " · 后台(${key.targetX},${key.targetY})" : ""}',
+            Text('间隔 ${key.intervalMs.toInt()}ms${state.clickerConfig.backgroundExecutionEnabled && state.backgroundHwnd != 0 ? " · 后台(${key.targetX},${key.targetY})" : ""}',
               style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF707090) : const Color(0xFF9A9AAA))),
           ])),
           ToggleSwitch(
@@ -180,28 +188,6 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
     state.removeHoldTriggerKey(key.id);
   }
 
-  Future<List<WindowInfo>> _refreshWindows() async {
-    if (!Platform.isWindows) return [];
-    try {
-      final result = await _platformChannel.invokeMethod('enumerateWindows');
-      final list = <WindowInfo>[];
-      if (result is List) {
-        for (final item in result) {
-          if (item is Map) {
-            list.add(WindowInfo(
-              hwnd: item['hwnd'] as int,
-              title: (item['title'] as String?) ?? '',
-              className: (item['className'] as String?) ?? '',
-            ));
-          }
-        }
-      }
-      return list;
-    } catch (_) {
-      return [];
-    }
-  }
-
   Future<(int, int)?> _pickCoordinates(int hwnd) async {
     if (hwnd == 0) return null;
     final wasOnTop = context.read<AppState>().alwaysOnTop;
@@ -245,22 +231,21 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
     var comboKeys = List<String>.from(key.comboKeys);
     var intervalMs = key.intervalMs;
     var enabled = key.enabled;
-    var backgroundMode = key.backgroundMode;
-    var targetHwnd = key.targetHwnd;
     var targetX = key.targetX;
     var targetY = key.targetY;
-    var targetWindowTitle = key.targetWindowTitle;
     var listeningTrigger = false;
     var listeningRepeat = false;
     var listeningCombo = false;
-    var windows = <WindowInfo>[];
-    var loadingWindows = false;
     var pickingCoords = false;
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => ContentDialog(
+        builder: (ctx, setDialogState) {
+          final bgState = ctx.watch<AppState>();
+          final bgHwnd = bgState.backgroundHwnd;
+          final bgTitle = bgState.backgroundTitle;
+          return ContentDialog(
           title: Text(isNew ? '添加按住触发按键' : '编辑按住触发按键'),
           constraints: const BoxConstraints(maxWidth: 480),
           content: SingleChildScrollView(
@@ -444,18 +429,9 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
               const Text('ms', style: TextStyle(fontSize: 12)),
             ]),
 
-            const SizedBox(height: 6),
-
-            Row(children: [
-              Checkbox(
-                checked: backgroundMode,
-                onChanged: (v) => setDialogState(() => backgroundMode = v ?? false),
-              ),
-              const SizedBox(width: 8),
-              const Text('后台模式', style: TextStyle(fontSize: 13)),
-            ]),
-
-            if (backgroundMode) ...[
+            if (PluginManager.instance.isEnabled('background_execution') &&
+                bgState.clickerConfig.backgroundExecutionEnabled &&
+                bgHwnd != 0) ...[
               const SizedBox(height: 10),
               Container(
                 padding: const EdgeInsets.all(12),
@@ -465,46 +441,8 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
                   border: Border.all(color: FluentTheme.of(context).resources.cardStrokeColorDefault),
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('目标窗口', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF6A6A80))),
+                  Text('后台点击坐标', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF6A6A80))),
                   const SizedBox(height: 6),
-                  Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                    Expanded(
-                      child: ComboBox<int>(
-                        isExpanded: true,
-                        placeholder: Text(targetWindowTitle.isEmpty ? '选择目标窗口' : targetWindowTitle, style: const TextStyle(fontSize: 12)),
-                        items: windows.map((w) => ComboBoxItem<int>(
-                          value: w.hwnd,
-                          child: Text(w.title.length > 40 ? '${w.title.substring(0, 40)}...' : w.title,
-                            style: const TextStyle(fontSize: 12)),
-                        )).toList(),
-                        value: windows.any((w) => w.hwnd == targetHwnd) ? targetHwnd : null,
-                        onChanged: (hwnd) {
-                          if (hwnd != null) {
-                            final win = windows.firstWhere((w) => w.hwnd == hwnd);
-                            setDialogState(() {
-                              targetHwnd = hwnd;
-                              targetWindowTitle = win.title;
-                            });
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Button(
-                      onPressed: loadingWindows ? null : () async {
-                        setDialogState(() => loadingWindows = true);
-                        final list = await _refreshWindows();
-                        setDialogState(() {
-                          windows = list;
-                          loadingWindows = false;
-                        });
-                      },
-                      child: loadingWindows
-                        ? const SizedBox(width: 14, height: 14, child: ProgressRing(strokeWidth: 2))
-                        : const Icon(FluentIcons.refresh, size: 14),
-                    ),
-                  ]),
-                  const SizedBox(height: 10),
 
                   Row(children: [
                     SizedBox(
@@ -532,9 +470,9 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
                     ),
                     const SizedBox(width: 8),
                     Button(
-                      onPressed: (targetHwnd != 0 && !pickingCoords) ? () async {
+                      onPressed: (bgHwnd != 0 && !pickingCoords) ? () async {
                         setDialogState(() => pickingCoords = true);
-                        final result = await _pickCoordinates(targetHwnd);
+                        final result = await _pickCoordinates(bgHwnd);
                         if (result != null) {
                           setDialogState(() {
                             targetX = result.$1;
@@ -550,7 +488,7 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
                         : Row(mainAxisSize: MainAxisSize.min, children: [
                             const Icon(FluentIcons.map_pin, size: 14),
                             const SizedBox(width: 4),
-                            Text('选取', style: TextStyle(fontSize: 12, color: targetHwnd != 0 ? null : (FluentTheme.of(context).resources.textFillColorDisabled))),
+                            Text('选取', style: TextStyle(fontSize: 12, color: bgHwnd != 0 ? null : (FluentTheme.of(context).resources.textFillColorDisabled))),
                           ]),
                     ),
                   ]),
@@ -588,11 +526,13 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
                   keyToRepeat: keyToRepeat,
                   comboKeys: comboKeys,
                   intervalMs: intervalMs,
-                  backgroundMode: backgroundMode,
-                  targetHwnd: targetHwnd,
+                  backgroundMode: PluginManager.instance
+                          .isEnabled('background_execution') &&
+                      bgState.clickerConfig.backgroundExecutionEnabled,
+                  targetHwnd: bgHwnd,
                   targetX: targetX,
                   targetY: targetY,
-                  targetWindowTitle: targetWindowTitle,
+                  targetWindowTitle: bgTitle,
                 );
                 final state = context.read<AppState>();
                 if (isNew) {
@@ -605,7 +545,8 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
               child: Text(isNew ? '添加' : '保存'),
             ),
           ],
-        ),
+        );
+        },
       ),
     );
   }

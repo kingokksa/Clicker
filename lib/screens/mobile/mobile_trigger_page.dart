@@ -279,6 +279,27 @@ class _MobileRuleDialogState extends State<_MobileRuleDialog> {
     ];
   }
 
+  String _triggerLabel(String t) => switch (t) {
+        'interval' => '定时',
+        'image' => '出现图像',
+        'color' => '颜色匹配',
+        'ocr' => '识别到文字',
+        'window' => '窗口出现',
+        'file' => '文件存在',
+        'hotkey' => '热键',
+        'group' => '组合条件',
+        _ => t,
+      };
+
+  String _actionLabel(String t) => switch (t) {
+        'run_automation' => '运行自动化',
+        'click' => '点击',
+        'key' => '按键',
+        'http' => '发送请求',
+        'log' => '写日志',
+        _ => t,
+      };
+
   String _summary(Map<String, dynamic> c) {
     final negate = c['negate'] == true ? '非 ' : '';
     switch (c['type']) {
@@ -323,7 +344,7 @@ class _MobileRuleDialogState extends State<_MobileRuleDialog> {
               decoration: const InputDecoration(labelText: '触发条件', isDense: true),
               items: [
                 for (final t in _triggerTypes)
-                  DropdownMenuItem(value: t, child: Text(t)),
+                  DropdownMenuItem(value: t, child: Text(_triggerLabel(t))),
               ],
               onChanged: (v) {
                 if (v != null) setState(() => _triggerType = v);
@@ -358,7 +379,7 @@ class _MobileRuleDialogState extends State<_MobileRuleDialog> {
               decoration: const InputDecoration(labelText: '动作', isDense: true),
               items: [
                 for (final t in _actionTypes)
-                  DropdownMenuItem(value: t, child: Text(t)),
+                  DropdownMenuItem(value: t, child: Text(_actionLabel(t))),
               ],
               onChanged: (v) {
                 if (v != null) setState(() => _actionType = v);

@@ -16,10 +16,11 @@ class VisionOverlayService {
     if (!enabled || !Platform.isWindows) return;
     if (!ScreenOverlayService.instance.canShowDetection) return;
     if (matches.isEmpty) return;
+    final origin = await VisionService.instance.captureOrigin();
     final boxes = matches
         .map((m) => <String, dynamic>{
-              'x': m.x,
-              'y': m.y,
+              'x': m.x + origin.$1,
+              'y': m.y + origin.$2,
               'w': m.width,
               'h': m.height,
               'confidence': m.score,
@@ -35,11 +36,12 @@ class VisionOverlayService {
     if (!enabled || !Platform.isWindows) return;
     if (!ScreenOverlayService.instance.canShowDetection) return;
     if (lines.isEmpty) return;
+    final origin = await VisionService.instance.captureOrigin();
     final boxes = lines
         .where((l) => l.width > 0 && l.height > 0)
         .map((l) => <String, dynamic>{
-              'x': l.x,
-              'y': l.y,
+              'x': l.x + origin.$1,
+              'y': l.y + origin.$2,
               'w': l.width,
               'h': l.height,
               'confidence': 1.0,

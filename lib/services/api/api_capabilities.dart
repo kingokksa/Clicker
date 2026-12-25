@@ -4,15 +4,19 @@ import 'dart:ui' show Color;
 
 import '../../models/clicker_config.dart';
 import '../../models/execution_config.dart';
+import '../../models/hold_trigger_key.dart';
 import '../../models/macro_model.dart';
 import '../app_state.dart';
 import '../automation_compiler.dart';
+import '../run_history_service.dart';
 import '../script_engine.dart';
+import '../trigger_service.dart';
 import '../vision_plugin.dart';
 import '../vision_plugin_manager.dart';
 import '../vision_service.dart';
 import '../vision_template_store.dart';
 import '../window_detect_service.dart';
+import '../plugins/navigate_plugin.dart';
 import 'api_action.dart';
 import 'api_audit.dart';
 import 'api_schema.dart';
@@ -70,6 +74,7 @@ ApiActionRegistry buildApiRegistry(AppState state) {
   registry.registerAll(_scheduleActions(state));
   registry.registerAll(_profileActions(state));
   registry.registerAll(_scriptActions(state));
+  registry.registerAll(_moduleActions(state));
   registry.registerAll(_extraActions(state, registry));
 
   return registry;
@@ -2033,6 +2038,306 @@ List<ApiAction> _extraActions(AppState state, ApiActionRegistry registry) => [
             }
             await Future<void>.delayed(Duration(milliseconds: intervalMs));
           }
+        },
+      ),
+    ];
+
+List<ApiAction> _moduleActions(AppState state) => [
+      ApiAction(
+        name: 'background_get',
+        group: 'background',
+        summary: '读取全局后台窗口设置',
+        description: '返回当前后台目标窗口句柄、标题和后台执行开关。',
+        readOnly: true,
+        handler: (args) async => {
+          'hwnd': state.backgroundHwnd,
+          'title': state.backgroundTitle,
+          'backgroundExecutionEnabled':
+              state.clickerConfig.backgroundExecutionEnabled,
+          'targetClientX': state.clickerConfig.targetClientX,
+          'targetClientY': state.clickerConfig.targetClientY,
+        },
+      ),
+      ApiAction(
+        name: 'background_set',
+        group: 'background',
+        summary: '设置全局后台窗口',
+        description: '图像识别、触发器、自动化、按住触发共用这个窗口；'
+            'hwnd 传 0 表示恢复当前屏幕。',
+        inputSchema: objSchema({
+          'hwnd': intField('目标窗口句柄，0 表示当前屏幕', min: 0, def: 0),
+          'title': strField('窗口标题', def: ''),
+        }, const ['hwnd']),
+        handler: (args) async {
+          final hwnd = requireInt(args, 'hwnd');
+          final title = asString(args['title']) ?? '';
+          state.setBackgroundTarget(hwnd, title);
+          return {
+            'hwnd': state.backgroundHwnd,
+            'title': state.backgroundTitle,
+          };
+        },
+      ),
+      ApiAction(
+        name: 'trigger_list',
+        group: 'trigger',
+        summary: '列出全部触发器',
+        description: '返回触发器规则列表，字段与 trigger_create 一致。',
+        readOnly: true,
+        handler: (args) async => {
+          'rules': state.triggerService.rules.map((r) => r.toJson()).toList(),
+        },
+      ),
+      ApiAction(
+        name: 'trigger_create',
+        group: 'trigger',
+        summary: '新增触发器',
+        description: 'triggerType 可取 interval/image/color/ocr/window/file/hotkey/group，'
+            'actionType 可取 run_automation/click/key/http/log。',
+        inputSchema: objSchema({
+          'name': strField('触发器名称'),
+          'enabled': boolField('是否启用', def: true),
+          'triggerType': strField('触发类型', enumValues: const [
+            'interval', 'image', 'color', 'ocr', 'window', 'file', 'hotkey', 'group'
+          ]),
+          'trigger': objField('触发条件参数', {}, const []),
+          'actionType': strField('动作类型', enumValues: const [
+            'run_automation', 'click', 'key', 'http', 'log'
+          ]),
+          'action': objField('动作参数', {}, const []),
+        }, const ['name', 'triggerType', 'actionType']),
+        handler: (args) async {
+          final rule = TriggerRule(
+            id: DateTime.now().microsecondsSinceEpoch.toString(),
+            name: asString(args['name']) ?? '',
+            enabled: optionalBool(args, 'enabled', true),
+            triggerType: asString(args['triggerType']) ?? 'interval',
+            trigger: requireMap(args, 'trigger'),
+            actionType: asString(args['actionType']) ?? 'run_automation',
+            action: requireMap(args, 'action'),
+          );
+          await state.triggerService.add(rule);
+          return rule.toJson();
+        },
+      ),
+      ApiAction(
+        name: 'trigger_update',
+        group: 'trigger',
+        summary: '修改触发器',
+        description: '按 id 修改触发器，patch 可含 name/enabled/triggerType/trigger/actionType/action。',
+        inputSchema: objSchema({
+          'id': strField('触发器 id'),
+          'patch': objField('要修改的字段', {}, const [], true),
+        }, const ['id', 'patch']),
+        handler: (args) async {
+          final id = requireString(args, 'id');
+          final patch = requireMap(args, 'patch');
+          final rule = state.triggerService.rules.where((r) => r.id == id).firstOrNull;
+          if (rule == null) {
+            throw ApiError.notFound('找不到 id 为 "$id" 的触发器',
+                hint: '调用 trigger_list 获取全部触发器 id');
+          }
+          if (patch['name'] is String) rule.name = patch['name'] as String;
+          if (patch['enabled'] is bool) rule.enabled = patch['enabled'] as bool;
+          if (patch['triggerType'] is String) {
+            rule.triggerType = patch['triggerType'] as String;
+          }
+          if (patch['trigger'] is Map) {
+            rule.trigger = Map<String, dynamic>.from(patch['trigger'] as Map);
+          }
+          if (patch['actionType'] is String) {
+            rule.actionType = patch['actionType'] as String;
+          }
+          if (patch['action'] is Map) {
+            rule.action = Map<String, dynamic>.from(patch['action'] as Map);
+          }
+          await state.triggerService.save();
+          return rule.toJson();
+        },
+      ),
+      ApiAction(
+        name: 'trigger_remove',
+        group: 'trigger',
+        summary: '删除触发器',
+        description: '按 id 删除触发器。',
+        inputSchema: objSchema({
+          'id': strField('触发器 id'),
+        }, const ['id']),
+        handler: (args) async {
+          final id = requireString(args, 'id');
+          final existed = state.triggerService.rules.any((r) => r.id == id);
+          await state.triggerService.remove(id);
+          return {'removed': existed};
+        },
+      ),
+      ApiAction(
+        name: 'hold_trigger_list',
+        group: 'hold_trigger',
+        summary: '列出按住触发项',
+        description: '返回按住触发列表，字段与 hold_trigger_create 一致。',
+        readOnly: true,
+        handler: (args) async => {
+          'keys': state.holdTriggerKeys.map((k) => k.toJson()).toList(),
+        },
+      ),
+      ApiAction(
+        name: 'hold_trigger_create',
+        group: 'hold_trigger',
+        summary: '新增按住触发项',
+        description: 'triggerKey 为触发按键或鼠标键，action 可取 mouseClick/keyRepeat/keyCombo。',
+        inputSchema: objSchema({
+          'triggerKey': strField('触发按键', def: 'F5'),
+          'triggerType': strField('触发类型', def: 'keyboard', enumValues: const ['keyboard', 'mouse']),
+          'triggerMouseButton': strField('触发鼠标键', def: 'left'),
+          'enabled': boolField('是否启用', def: true),
+          'action': strField('触发动作', def: 'mouseClick', enumValues: const [
+            'mouseClick', 'keyRepeat', 'keyCombo', 'touchTap', 'touchLongPress'
+          ]),
+          'mouseButton': strField('点击鼠标键', def: 'left'),
+          'keyToRepeat': strField('重复按键', def: 'space'),
+          'comboKeys': {
+            'type': 'array',
+            'description': '组合键按键列表',
+            'items': {'type': 'string'},
+          },
+          'intervalMs': numField('重复间隔毫秒', min: 10, max: 600000, def: 50),
+          'backgroundMode': boolField('是否后台发送', def: false),
+          'targetHwnd': intField('单独指定的目标窗口，0 表示跟随全局', min: 0, def: 0),
+          'targetX': intField('后台点击 X', def: 0),
+          'targetY': intField('后台点击 Y', def: 0),
+        }, const ['triggerKey', 'action']),
+        handler: (args) async {
+          final key = HoldTriggerKey(
+            triggerKey: asString(args['triggerKey']) ?? 'F5',
+            triggerType: _enumByName(args['triggerType'], HoldTriggerType.values) ??
+                HoldTriggerType.keyboard,
+            triggerMouseButton: asString(args['triggerMouseButton']) ?? 'left',
+            enabled: optionalBool(args, 'enabled', true),
+            action: _enumByName(args['action'], HoldTriggerAction.values) ??
+                HoldTriggerAction.mouseClick,
+            mouseButton: asString(args['mouseButton']) ?? 'left',
+            keyToRepeat: asString(args['keyToRepeat']) ?? 'space',
+            comboKeys: (args['comboKeys'] as List?)?.map((e) => e.toString()).toList() ??
+                const [],
+            intervalMs: ((args['intervalMs'] as num?)?.toDouble() ?? 50)
+                .clamp(10, 600000)
+                .toDouble(),
+            backgroundMode: optionalBool(args, 'backgroundMode', false),
+            targetHwnd: optionalInt(args, 'targetHwnd', 0),
+            targetX: optionalInt(args, 'targetX', 0),
+            targetY: optionalInt(args, 'targetY', 0),
+          );
+          state.addHoldTriggerKey(key);
+          return key.toJson();
+        },
+      ),
+      ApiAction(
+        name: 'hold_trigger_update',
+        group: 'hold_trigger',
+        summary: '修改按住触发项',
+        description: '按 id 修改，patch 字段同 hold_trigger_create。',
+        inputSchema: objSchema({
+          'id': strField('按住触发项 id'),
+          'patch': objField('要修改的字段', {}, const [], true),
+        }, const ['id', 'patch']),
+        handler: (args) async {
+          final id = requireString(args, 'id');
+          final patch = requireMap(args, 'patch');
+          final existing =
+              state.holdTriggerKeys.where((k) => k.id == id).firstOrNull;
+          if (existing == null) {
+            throw ApiError.notFound('找不到 id 为 "$id" 的按住触发项',
+                hint: '调用 hold_trigger_list 获取全部 id');
+          }
+          final merged = {...existing.toJson(), ...patch, 'id': id};
+          final next = HoldTriggerKey.fromJson(merged);
+          state.updateHoldTriggerKey(id, next);
+          return next.toJson();
+        },
+      ),
+      ApiAction(
+        name: 'hold_trigger_remove',
+        group: 'hold_trigger',
+        summary: '删除按住触发项',
+        description: '按 id 删除按住触发项。',
+        inputSchema: objSchema({
+          'id': strField('按住触发项 id'),
+        }, const ['id']),
+        handler: (args) async {
+          final id = requireString(args, 'id');
+          final existed = state.holdTriggerKeys.any((k) => k.id == id);
+          state.removeHoldTriggerKey(id);
+          return {'removed': existed};
+        },
+      ),
+      ApiAction(
+        name: 'history_list',
+        group: 'history',
+        summary: '查看运行记录',
+        description: '返回最近 50 条自动化运行记录，含成功与否、耗时和失败截图。',
+        readOnly: true,
+        handler: (args) async {
+          await RunHistoryService.instance.ensureLoaded();
+          return {
+            'records':
+                RunHistoryService.instance.records.map((r) => r.toJson()).toList(),
+          };
+        },
+      ),
+      ApiAction(
+        name: 'history_clear',
+        group: 'history',
+        summary: '清空运行记录',
+        description: '清空全部自动化运行记录。',
+        handler: (args) async {
+          await RunHistoryService.instance.ensureLoaded();
+          await RunHistoryService.instance.clear();
+          return {'cleared': true};
+        },
+      ),
+      ApiAction(
+        name: 'navigate_status',
+        group: 'navigate',
+        summary: '读取自动寻路状态',
+        description: '返回自动寻路插件是否可用、是否正在运行及状态信息。',
+        readOnly: true,
+        handler: (args) async {
+          final plugin = NavigatePlugin.instance;
+          if (plugin == null) return {'available': false};
+          final service = plugin.service;
+          return {
+            'available': true,
+            'running': service.isRunning,
+            'status': service.status.name,
+            'message': service.message,
+          };
+        },
+      ),
+      ApiAction(
+        name: 'navigate_start',
+        group: 'navigate',
+        summary: '开始自动寻路',
+        description: '启动自动寻路插件当前配置的寻路流程。',
+        handler: (args) async {
+          final plugin = NavigatePlugin.instance;
+          if (plugin == null) {
+            throw ApiError.conflict('自动寻路插件未启用',
+                hint: '在插件中心启用自动寻路');
+          }
+          await plugin.service.start();
+          return {'running': plugin.service.isRunning};
+        },
+      ),
+      ApiAction(
+        name: 'navigate_stop',
+        group: 'navigate',
+        summary: '停止自动寻路',
+        description: '停止正在运行的自动寻路。',
+        handler: (args) async {
+          final plugin = NavigatePlugin.instance;
+          if (plugin == null) return {'running': false};
+          await plugin.service.stop();
+          return {'running': plugin.service.isRunning};
         },
       ),
     ];

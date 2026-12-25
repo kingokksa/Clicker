@@ -57,6 +57,10 @@ class AppState extends ChangeNotifier {
   late final ApiActionRegistry _apiRegistry;
   late final ApiServer _apiServer;
   bool _pluginUserInputMonitor = false;
+  bool _pluginGatesReady = false;
+
+  bool _pluginEnabled(String id) =>
+      !_pluginGatesReady || PluginManager.instance.isEnabled(id);
 
   ClickerConfig _clickerConfig = ClickerConfig();
   HotkeyConfig _hotkeyConfig = HotkeyConfig();
@@ -67,6 +71,8 @@ class AppState extends ChangeNotifier {
   bool _floatingAlwaysOnTop = true;
   bool _uiAnimations = true;
   bool _visionOverlayEnabled = false;
+  int _backgroundHwnd = 0;
+  String _backgroundTitle = '';
   bool _macroRecordMouseMove = false;
   double _uiScale = 1.15;
 
@@ -103,6 +109,8 @@ class AppState extends ChangeNotifier {
   bool get floatingAlwaysOnTop => _floatingAlwaysOnTop;
   bool get uiAnimations => _uiAnimations;
   bool get visionOverlayEnabled => _visionOverlayEnabled;
+  int get backgroundHwnd => _backgroundHwnd;
+  String get backgroundTitle => _backgroundTitle;
   bool get macroRecordMouseMove => _macroRecordMouseMove;
   double get uiScale => _uiScale;
   ClickService get clickService => _clickService;
@@ -182,6 +190,19 @@ class AppState extends ChangeNotifier {
       _uiAnimations = _storage.uiAnimations;
       _visionOverlayEnabled = LocalStorage.instance.getBool('vision_overlay') ?? false;
       VisionOverlayService.instance.enabled = _visionOverlayEnabled;
+      _backgroundHwnd = LocalStorage.instance.getInt('background_target_hwnd') ?? _clickerConfig.targetHwnd;
+      _backgroundTitle = LocalStorage.instance.getString('background_target_title') ?? _clickerConfig.targetWindowTitle;
+      if (_clickerConfig.targetHwnd != _backgroundHwnd ||
+          _clickerConfig.targetWindowTitle != _backgroundTitle) {
+        _clickerConfig = _clickerConfig.copyWith(
+          targetHwnd: _backgroundHwnd,
+          targetWindowTitle: _backgroundTitle,
+        );
+        _storage.saveClickerConfig(_clickerConfig);
+      }
+      if (Platform.isWindows) {
+        VisionService.instance.setBaseCaptureWindow(_backgroundHwnd);
+      }
       _macroRecordMouseMove = _storage.macroRecordMouseMove;
       _uiScale = _storage.uiScale;
       _profiles = _storage.listProfiles();
@@ -193,10 +214,15 @@ class AppState extends ChangeNotifier {
       _clickService = ClickService(_platformInput);
       _clickService.updateConfig(_clickerConfig);
       _clickService.onConfigChanged = setClickerConfig;
+      _clickService.isHumanizeEnabled = () => _pluginEnabled('humanize');
+      _clickService.isBackgroundEnabled = () =>
+          _pluginEnabled('background_execution');
 
       _conditionEvaluator = ConditionEvaluator();
       _actionExecutor = ActionExecutor(_platformInput);
       _actionExecutor.getConfig = () => _clickerConfig;
+      _actionExecutor.getBackgroundHwnd = () => _backgroundHwnd;
+      _actionExecutor.isHumanizeEnabled = () => _pluginEnabled('humanize');
       _actionExecutor.evaluateCondition = _conditionEvaluator.evaluate;
       _actionExecutor.doStartClicker = () async => _clickService.start();
       _actionExecutor.doStopClicker = () async => _clickService.stop();
@@ -305,11 +331,13 @@ class AppState extends ChangeNotifier {
         notifyListeners();
       };
       _hotkeyService.onPlayMacro = () {
+        if (!_pluginEnabled('automation')) return;
         if (_automations.isNotEmpty && !_scriptEngine.isRunning) {
           _scriptEngine.run(_automations.first);
         }
       };
       _hotkeyService.onAutomationHotkey = (slot) {
+        if (!_pluginEnabled('automation')) return;
         if (!_clickerConfig.scriptEngineEnabled) return;
         if (_scriptEngine.isRunning) return;
         final prefixes = [
@@ -336,6 +364,7 @@ class AppState extends ChangeNotifier {
         }
       };
       _hotkeyService.onBackgroundClick = () {
+        if (!_pluginEnabled('background_execution')) return;
         if (_clickerConfig.backgroundExecutionEnabled && _clickerConfig.targetHwnd != 0) {
           _clickService.toggle();
         }
@@ -345,6 +374,10 @@ class AppState extends ChangeNotifier {
       _triggerService = TriggerService(
         input: _platformInput,
         hotkeyService: _hotkeyService,
+        getBackgroundHwnd: () => _backgroundHwnd,
+        isBackgroundEnabled: () =>
+            _pluginEnabled('background_execution') &&
+            _clickerConfig.backgroundExecutionEnabled,
         onRunAutomation: (name) async {
           for (final a in _automations) {
             if (a.name == name) {
@@ -355,13 +388,10 @@ class AppState extends ChangeNotifier {
         },
       );
       await _triggerService.load();
-      _triggerService.start();
 
       _initScheduleController();
-      _schedules.start();
 
       _holdTriggerKeys = _storage.loadHoldTriggerKeys();
-      _registerHoldTriggerKeys();
 
       _platformInput.onKeyCaptured = (keyName) {
         _keyCaptureCompleter?.complete(keyName);
@@ -370,7 +400,6 @@ class AppState extends ChangeNotifier {
 
       _automations = await _storage.loadAllAutomations();
 
-      await _reregisterAutomationHotkeys();
       _handleLaunchIntent();
 
       PluginHost.instance.setServices(PluginHostServices(
@@ -403,10 +432,9 @@ class AppState extends ChangeNotifier {
         notifyHostChanged: notifyListeners,
       ));
       await PluginManager.instance.initialize();
-
-      if (_clickerConfig.remoteControlEnabled) {
-        await _apiServer.start(port: _remoteControlPort);
-      }
+      _pluginGatesReady = true;
+      PluginManager.instance.addListener(_onPluginChanged);
+      await _applyPluginGates();
 
       _isInitialized = true;
       notifyListeners();
@@ -418,11 +446,43 @@ class AppState extends ChangeNotifier {
 
 
   void setClickerConfig(ClickerConfig config) {
+    final targetChanged = config.targetHwnd != _backgroundHwnd ||
+        config.targetWindowTitle != _backgroundTitle;
+    final backgroundModeChanged = config.backgroundExecutionEnabled !=
+        _clickerConfig.backgroundExecutionEnabled;
     _clickerConfig = config;
     _clickService.updateConfig(config);
     _storage.saveClickerConfig(config);
+    if (targetChanged) {
+      _applyBackgroundTarget(config.targetHwnd, config.targetWindowTitle);
+    } else if (backgroundModeChanged) {
+      _registerHoldTriggerKeys();
+    }
     notifyListeners();
     _syncUserInputMonitor();
+  }
+
+  void setBackgroundTarget(int hwnd, String title) {
+    if (_backgroundHwnd == hwnd && _backgroundTitle == title) return;
+    _applyBackgroundTarget(hwnd, title);
+    final config = _clickerConfig;
+    if (config.targetHwnd != hwnd || config.targetWindowTitle != title) {
+      _clickerConfig = config.copyWith(targetHwnd: hwnd, targetWindowTitle: title);
+      _clickService.updateConfig(_clickerConfig);
+      _storage.saveClickerConfig(_clickerConfig);
+    }
+    notifyListeners();
+  }
+
+  void _applyBackgroundTarget(int hwnd, String title) {
+    _backgroundHwnd = hwnd;
+    _backgroundTitle = title;
+    LocalStorage.instance.setInt('background_target_hwnd', hwnd);
+    LocalStorage.instance.setString('background_target_title', title);
+    if (Platform.isWindows) {
+      VisionService.instance.setBaseCaptureWindow(hwnd);
+    }
+    _registerHoldTriggerKeys();
   }
 
   Future<void> _syncUserInputMonitor() async {
@@ -508,6 +568,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> runAutomation(ScriptModel automation) async {
+    if (!_pluginEnabled('automation')) return;
     await _scriptEngine.run(automation);
   }
 
@@ -517,7 +578,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> _reregisterAutomationHotkeys() async {
     final slots = <String, String>{};
-    if (_clickerConfig.scriptEngineEnabled) {
+    if (_pluginEnabled('automation') && _clickerConfig.scriptEngineEnabled) {
       for (final automation in _automations) {
         final hotkey = automation.hotkey;
         if (!automation.enabled || hotkey == null || hotkey.isEmpty) continue;
@@ -543,9 +604,49 @@ class AppState extends ChangeNotifier {
   Future<void> setRemoteControlEnabled(bool enabled) async {
     _clickerConfig = _clickerConfig.copyWith(remoteControlEnabled: enabled);
     _storage.saveClickerConfig(_clickerConfig);
-    if (enabled) {
+    if (enabled && _pluginEnabled('external_api')) {
       await _apiServer.start(port: _remoteControlPort);
     } else {
+      await _apiServer.stop();
+    }
+    notifyListeners();
+  }
+
+  void _onPluginChanged() {
+    if (!_pluginGatesReady) return;
+    unawaited(_applyPluginGates());
+  }
+
+  Future<void> _applyPluginGates() async {
+    if (_pluginGatesReady == false) return;
+    if (_pluginEnabled('trigger')) {
+      _triggerService.start();
+      await _triggerService.syncHotkeys();
+    } else {
+      _triggerService.stop();
+      await _triggerService.clearHotkeys();
+    }
+    if (_pluginEnabled('schedule')) {
+      _schedules.start();
+    } else {
+      _schedules.stop();
+    }
+    if (_pluginEnabled('hold_trigger')) {
+      _registerHoldTriggerKeys();
+    } else {
+      _unregisterHoldTriggerKeys();
+    }
+    if (!_pluginEnabled('automation') && _scriptEngine.isRunning) {
+      _scriptEngine.stop();
+    }
+    KeyAliasService.instance.enabled = _pluginEnabled('key_alias');
+    await _reregisterAutomationHotkeys();
+    if (_pluginEnabled('external_api') &&
+        _clickerConfig.remoteControlEnabled) {
+      if (!_apiServer.isRunning) {
+        await _apiServer.start(port: _remoteControlPort);
+      }
+    } else if (_apiServer.isRunning) {
       await _apiServer.stop();
     }
     notifyListeners();
@@ -737,6 +838,8 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    PluginManager.instance.removeListener(_onPluginChanged);
+    _triggerService.stop();
     _schedules.dispose();
     _clickService.dispose();
     _macroService.dispose();
@@ -799,11 +902,17 @@ class AppState extends ChangeNotifier {
   }
 
   void _registerHoldTriggerKeys() {
+    if (!_pluginEnabled('hold_trigger')) {
+      _unregisterHoldTriggerKeys();
+      return;
+    }
     final enabledKeys = _holdTriggerKeys.where((k) => k.enabled).toList();
     if (enabledKeys.isEmpty) {
       _unregisterHoldTriggerKeys();
       return;
     }
+    final bgOn = _pluginEnabled('background_execution') &&
+        _clickerConfig.backgroundExecutionEnabled;
 
     final configs = enabledKeys.map((k) {
       int action;
@@ -832,13 +941,14 @@ class AppState extends ChangeNotifier {
           break;
       }
 
+      final backgroundMode = bgOn && _backgroundHwnd != 0;
       return [
         k.triggerKey,
         action,
         k.intervalMs.toInt(),
         actionParam,
-        k.backgroundMode,
-        k.targetHwnd,
+        backgroundMode,
+        backgroundMode ? _backgroundHwnd : 0,
         k.targetX,
         k.targetY,
         k.triggerType.name,

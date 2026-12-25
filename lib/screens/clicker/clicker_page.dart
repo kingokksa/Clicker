@@ -1,9 +1,10 @@
 
 import 'package:fluent_ui/fluent_ui.dart';
-import 'package:flutter/services.dart';
 import '../../widgets/debounced_text_box.dart';
+import '../../widgets/background_window_selector.dart';
 import 'package:provider/provider.dart';
 import '../../services/app_state.dart';
+import '../../services/plugin/plugin_manager.dart';
 import '../../services/screen_overlay_service.dart';
 import '../../models/clicker_config.dart';
 import '../../models/click_settings.dart';
@@ -23,32 +24,6 @@ enum _IntervalUnit { ms, s, min }
 class _ClickerPageState extends State<ClickerPage> {
   _IntervalUnit _intervalUnit = _IntervalUnit.ms;
   final _textTypeController = TextEditingController();
-  List<WindowInfo> _bgWindows = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _loadBgWindows();
-  }
-
-  Future<void> _loadBgWindows() async {
-    try {
-      final result =
-          await const MethodChannel('com.clicker.pro/platform').invokeMethod('enumerateWindows');
-      if (result is! List) return;
-      final list = <WindowInfo>[];
-      for (final item in result) {
-        if (item is Map) {
-          list.add(WindowInfo(
-            hwnd: item['hwnd'] as int,
-            title: (item['title'] as String?) ?? '',
-            className: (item['className'] as String?) ?? '',
-          ));
-        }
-      }
-      if (mounted) setState(() => _bgWindows = list);
-    } catch (_) {}
-  }
 
   @override
   void dispose() {
@@ -80,8 +55,10 @@ class _ClickerPageState extends State<ClickerPage> {
       modeSections.addAll([
         _spacing,
         _section(title: '按键动作', icon: FluentIcons.keyboard_classic, child: _buildKeyActionSelector(config, state, theme)),
-        _spacing,
-        _section(title: '后台按键', icon: FluentIcons.remote, child: _buildBackgroundKeySelector(config, state, theme)),
+        if (PluginManager.instance.isEnabled('background_execution')) ...[
+          _spacing,
+          _section(title: '后台按键', icon: FluentIcons.remote, child: _buildBackgroundKeySelector(config, state, theme)),
+        ],
         if (config.keyActionMode == KeyActionMode.repeat) ...[
           _spacing, _section(title: '按键选择', icon: FluentIcons.keyboard_classic, child: _buildKeySelector(context, config, state, theme)),
         ],
@@ -249,8 +226,6 @@ class _ClickerPageState extends State<ClickerPage> {
   Widget _buildBackgroundKeySelector(ClickerConfig config, AppState state, FluentThemeData theme) {
     final muted = theme.resources.textFillColorSecondary;
     final enabled = config.backgroundExecutionEnabled;
-    final selected =
-        _bgWindows.any((w) => w.hwnd == config.targetHwnd) ? config.targetHwnd : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Expanded(child: Text('后台按键', style: TextStyle(fontSize: 13, color: muted))),
@@ -262,33 +237,7 @@ class _ClickerPageState extends State<ClickerPage> {
       ]),
       if (enabled) ...[
         const SizedBox(height: 8),
-        Row(children: [
-          Text('目标窗口', style: TextStyle(fontSize: 13, color: muted)),
-          const SizedBox(width: 8),
-          Expanded(
-            child: ComboBox<int>(
-              value: selected,
-              isExpanded: true,
-              placeholder: const Text('未选择', style: TextStyle(fontSize: 12)),
-              items: _bgWindows
-                  .map((w) => ComboBoxItem(
-                        value: w.hwnd,
-                        child: Text(w.title.isEmpty ? '窗口 ${w.hwnd}' : w.title,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12)),
-                      ))
-                  .toList(),
-              onChanged: (hwnd) {
-                if (hwnd == null) return;
-                final win = _bgWindows.firstWhere((w) => w.hwnd == hwnd);
-                state.setClickerConfig(
-                    config.copyWith(targetHwnd: hwnd, targetWindowTitle: win.title));
-              },
-            ),
-          ),
-          const SizedBox(width: 8),
-          Button(onPressed: _loadBgWindows, child: const Text('刷新')),
-        ]),
+        const BackgroundWindowSelector(label: '目标窗口'),
       ],
     ]);
   }

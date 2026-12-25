@@ -11,6 +11,8 @@ import 'condition_evaluator.dart';
 import 'hotkey_service.dart';
 import 'local_storage.dart';
 import 'platform/platform_input.dart';
+import 'platform/windows_input.dart';
+import 'vision_service.dart';
 import 'window_detect_service.dart';
 
 class TriggerRule {
@@ -80,11 +82,15 @@ class TriggerService extends ChangeNotifier {
     required this.input,
     this.hotkeyService,
     required this.onRunAutomation,
+    this.getBackgroundHwnd,
+    this.isBackgroundEnabled,
   });
 
   final PlatformInput input;
   final HotkeyService? hotkeyService;
   final Future<void> Function(String name) onRunAutomation;
+  final int Function()? getBackgroundHwnd;
+  final bool Function()? isBackgroundEnabled;
 
   final List<TriggerRule> rules = [];
   final ConditionEvaluator _evaluator = ConditionEvaluator();
@@ -93,15 +99,27 @@ class TriggerService extends ChangeNotifier {
   final Map<String, String> _registeredHotkeys = {};
   Timer? _timer;
   bool _busy = false;
+  bool _active = false;
 
   void start() {
+    _active = true;
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(milliseconds: 500), (_) => _tick());
   }
 
   void stop() {
+    _active = false;
     _timer?.cancel();
     _timer = null;
+  }
+
+  Future<void> clearHotkeys() async {
+    final hotkeys = hotkeyService;
+    if (hotkeys == null || !Platform.isWindows) return;
+    for (final slot in _registeredHotkeys.keys.toList()) {
+      await hotkeys.unregisterDynamicHotkey(slot);
+    }
+    _registeredHotkeys.clear();
   }
 
   Future<void> load() async {
@@ -144,6 +162,10 @@ class TriggerService extends ChangeNotifier {
   Future<void> syncHotkeys() async {
     final hotkeys = hotkeyService;
     if (hotkeys == null || !Platform.isWindows) return;
+    if (!_active) {
+      await clearHotkeys();
+      return;
+    }
     final wanted = <String, String>{};
     for (final r in rules) {
       if (!r.enabled || r.triggerType != 'hotkey') continue;
@@ -301,17 +323,40 @@ class TriggerService extends ChangeNotifier {
           if (name.isNotEmpty) await onRunAutomation(name);
           break;
         case 'click':
-          await input.mouseClick(
-            x: (a['x'] as num?)?.toInt() ?? 0,
-            y: (a['y'] as num?)?.toInt() ?? 0,
-            button: a['button'] as String? ?? 'left',
-          );
+          final cx = (a['x'] as num?)?.toInt() ?? 0;
+          final cy = (a['y'] as num?)?.toInt() ?? 0;
+          final button = a['button'] as String? ?? 'left';
+          final hwnd = getBackgroundHwnd?.call() ?? 0;
+          final useBg = Platform.isWindows &&
+              hwnd != 0 &&
+              (isBackgroundEnabled?.call() ?? true);
+          if (useBg) {
+            final btn = button == 'right' ? 1 : (button == 'middle' ? 2 : 0);
+            await input.invokeMethod(
+                'backgroundClick', [hwnd, cx, cy, btn, 0]);
+          } else {
+            final p = await VisionService.instance
+                .captureToScreenPoint(cx, cy);
+            await input.mouseClick(x: p.$1, y: p.$2, button: button);
+          }
           break;
         case 'key':
           final key = (a['key'] as String? ?? '').trim();
           if (key.isNotEmpty) {
-            await input.keyPress(key);
-            await input.keyRelease(key);
+            final hwnd = getBackgroundHwnd?.call() ?? 0;
+            final useBg = Platform.isWindows &&
+                hwnd != 0 &&
+                (isBackgroundEnabled?.call() ?? true);
+            var sent = false;
+            final win = input;
+            if (useBg && win is WindowsInput) {
+              sent = await win.backgroundKeyAt(hwnd, key, true);
+              await win.backgroundKeyAt(hwnd, key, false);
+            }
+            if (!sent) {
+              await input.keyPress(key);
+              await input.keyRelease(key);
+            }
           }
           break;
         case 'http':

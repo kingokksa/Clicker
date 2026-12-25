@@ -95,6 +95,8 @@ class ActionExecutor {
   }
 
   ClickerConfig? Function()? getConfig;
+  int Function()? getBackgroundHwnd;
+  bool Function()? isHumanizeEnabled;
   Future<void> Function()? doStartClicker;
   Future<void> Function()? doStopClicker;
   Future<void> Function()? doStopAll;
@@ -130,7 +132,7 @@ class ActionExecutor {
       _activeKind = program.kind;
       _activeLabel = program.label;
     }
-    _applyBackgroundMode(program.config);
+    _applyBackgroundMode();
     if (resetStatus) {
       await SoundService.playFor(getConfig?.call(),
           isStart: true, enabled: program.config.soundEnabled);
@@ -725,9 +727,12 @@ class ActionExecutor {
     return out;
   }
 
-  Future<void> _clickAt(int x, int y, _RunState state, int depth) async {
+  Future<void> _clickAt(int x, int y, _RunState state, int depth, {bool fromCapture = true}) async {
     final point = _offset(x, y);
-    await _input.mouseClick(x: point.$1, y: point.$2, button: 'left');
+    final target = fromCapture
+        ? await VisionService.instance.captureToScreenPoint(point.$1, point.$2)
+        : point;
+    await _input.mouseClick(x: target.$1, y: target.$2, button: 'left');
   }
 
   Future<void> _clickImage(
@@ -880,7 +885,7 @@ class ActionExecutor {
       stop();
       return;
     }
-    await _clickAt(element.centerX, element.centerY, state, depth);
+    await _clickAt(element.centerX, element.centerY, state, depth, fromCapture: false);
   }
 
   (int, int) _offset(int x, int y) {
@@ -899,7 +904,9 @@ class ActionExecutor {
   int _jitter(int ms) {
     if (ms <= 0) return ms;
     final config = getConfig?.call();
-    if (config == null || !config.humanLikeEnabled) return ms;
+    if (config == null ||
+        !config.humanLikeEnabled ||
+        !(isHumanizeEnabled?.call() ?? true)) return ms;
     final variation = (ms * 0.4).round();
     var result = ms;
     if (variation > 0) {
@@ -940,16 +947,13 @@ class ActionExecutor {
     _pauseCompleter = null;
   }
 
-  void _applyBackgroundMode(ExecutionConfig config) {
+  void _applyBackgroundMode() {
     if (_input is! WindowsInput) return;
-    if (!config.backgroundMode ||
-        !PluginManager.instance.isEnabled('background_execution')) {
-      return;
-    }
-    var hwnd = config.backgroundTargetHwnd;
-    if (hwnd == 0) {
-      hwnd = getConfig?.call()?.targetHwnd ?? 0;
-    }
+    if (!PluginManager.instance.isEnabled('background_execution')) return;
+    final cfg = getConfig?.call();
+    if (cfg == null || !cfg.backgroundExecutionEnabled) return;
+    var hwnd = getBackgroundHwnd?.call() ?? cfg.targetHwnd;
+    if (hwnd == 0) hwnd = cfg.targetHwnd;
     if (hwnd != 0) {
       _input.setBackgroundMode(true, hwnd: hwnd);
       VisionService.instance.setCaptureWindow(hwnd);

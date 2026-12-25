@@ -13,7 +13,6 @@ class ConditionEvaluator {
 
   String ocrLanguage = 'zh';
   List<VisionTemplate>? _templates;
-  ({int width, int height})? _screenSize;
 
   Future<bool> evaluate(
     ScriptCondition condition,
@@ -31,7 +30,7 @@ class ConditionEvaluator {
       case ScriptCondition.image:
         final template = await _findTemplate(condition.target);
         if (template == null) return false;
-        final size = _screenSize ??= await _vision.getScreenSize();
+        final size = await _vision.getScreenSize();
         final result = await _vision.findImage(
           regionX: 0,
           regionY: 0,

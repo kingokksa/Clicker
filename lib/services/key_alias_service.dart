@@ -18,6 +18,7 @@ class KeyAliasService extends ChangeNotifier {
   int _activeIndex = 0;
   bool _loaded = false;
   String? _filePath;
+  bool enabled = true;
 
   List<KeyAliasProfile> get profiles => List.unmodifiable(_profiles);
   int get activeIndex => _activeIndex;
@@ -80,6 +81,7 @@ class KeyAliasService extends ChangeNotifier {
   }
 
   String resolve(String input) {
+    if (!enabled) return input;
     final trimmed = input.trim();
     if (!trimmed.startsWith(keyAliasPrefix)) return input;
     final name = trimmed.substring(keyAliasPrefix.length).trim().toLowerCase();
@@ -88,12 +90,14 @@ class KeyAliasService extends ChangeNotifier {
   }
 
   KeyAlias? byName(String name) {
+    if (!enabled) return null;
     final key = _lookup[name.trim().toLowerCase()];
     if (key == null) return null;
     return KeyAlias(name: name.trim(), key: key);
   }
 
   bool isAliasReference(String input) {
+    if (!enabled) return false;
     final trimmed = input.trim();
     if (!trimmed.startsWith(keyAliasPrefix)) return false;
     return _lookup.containsKey(

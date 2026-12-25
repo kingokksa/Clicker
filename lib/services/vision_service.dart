@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'app_paths.dart';
+import 'screen_overlay_service.dart';
 import 'vision_overlay_service.dart';
 import 'vision_plugin.dart';
 import 'vision_plugin_manager.dart';
@@ -21,15 +22,83 @@ class VisionService {
 
   double? lastBestScore;
   int _captureHwnd = 0;
+  int _baseHwnd = 0;
+  bool _overrideActive = false;
 
   int get captureHwnd => _captureHwnd;
 
+  Future<void> setBaseCaptureWindow(int hwnd) async {
+    _baseHwnd = hwnd;
+    if (_overrideActive) return;
+    await _applyCaptureWindow(hwnd);
+  }
+
   Future<void> setCaptureWindow(int hwnd) async {
+    if (hwnd == 0) {
+      _overrideActive = false;
+      await _applyCaptureWindow(_baseHwnd);
+      return;
+    }
+    _overrideActive = true;
+    await _applyCaptureWindow(hwnd);
+  }
+
+  Future<void> restoreCaptureWindow() => setCaptureWindow(0);
+
+  Future<void> _applyCaptureWindow(int hwnd) async {
     if (_captureHwnd == hwnd) return;
     _captureHwnd = hwnd;
     try {
       await _channel.invokeMethod('setCaptureWindow', [hwnd]);
     } on PlatformException {} catch (_) {}
+  }
+
+  Future<(int, int)> screenToCapturePoint(int x, int y) async {
+    if (_captureHwnd == 0) return (x, y);
+    try {
+      final r = await _channel.invokeMethod<Map>('screenToClientPoint', [_captureHwnd, x, y]);
+      if (r != null) {
+        return ((r['x'] as num).toInt(), (r['y'] as num).toInt());
+      }
+    } on PlatformException {} catch (_) {}
+    return (x, y);
+  }
+
+  Future<(int, int)> captureToScreenPoint(int x, int y) async {
+    if (_captureHwnd == 0) return (x, y);
+    try {
+      final r = await _channel.invokeMethod<Map>('clientToScreenPoint', [_captureHwnd, x, y]);
+      if (r != null) {
+        return ((r['x'] as num).toInt(), (r['y'] as num).toInt());
+      }
+    } on PlatformException {} catch (_) {}
+    return (x, y);
+  }
+
+  Future<(int, int)> captureOrigin() async {
+    if (_captureHwnd == 0) return (0, 0);
+    try {
+      final r = await _channel.invokeMethod<Map>('getClientScreenOrigin', [_captureHwnd]);
+      if (r != null) {
+        return ((r['x'] as num).toInt(), (r['y'] as num).toInt());
+      }
+    } on PlatformException {} catch (_) {}
+    return (0, 0);
+  }
+
+  Future<(int, int, int, int)?> pickCaptureArea() async {
+    final sel = await ScreenOverlayService.instance.startAreaSelect();
+    if (sel == null || _captureHwnd == 0) return sel;
+    final (x1, y1, x2, y2) = sel;
+    final a = await screenToCapturePoint(x1, y1);
+    final b = await screenToCapturePoint(x2, y2);
+    return (a.$1, a.$2, b.$1, b.$2);
+  }
+
+  Future<(int, int)?> pickCapturePoint() async {
+    final p = await ScreenOverlayService.instance.startPick();
+    if (p == null || _captureHwnd == 0) return p;
+    return screenToCapturePoint(p.$1, p.$2);
   }
 
   static String _templateKeyOf(TemplateData template) {
@@ -777,6 +846,16 @@ class VisionService {
   }
 
   Future<({int width, int height})?> getScreenSize() async {
+    if (_captureHwnd != 0) {
+      try {
+        final r = await _channel.invokeMethod<Map>('getClientSize', [_captureHwnd]);
+        if (r != null) {
+          final w = (r['width'] as num?)?.toInt() ?? 0;
+          final h = (r['height'] as num?)?.toInt() ?? 0;
+          if (w > 0 && h > 0) return (width: w, height: h);
+        }
+      } on PlatformException {} catch (_) {}
+    }
     try {
       final result = await _channel.invokeMethod<Map>('getScreenSize');
       if (result != null) {

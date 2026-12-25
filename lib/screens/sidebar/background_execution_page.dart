@@ -4,9 +4,9 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../models/hotkey_config.dart';
-import '../../models/clicker_config.dart';
 import '../../services/app_state.dart';
 import '../../services/screen_overlay_service.dart';
+import '../../widgets/background_window_selector.dart';
 
 class BackgroundExecutionPage extends StatefulWidget {
   const BackgroundExecutionPage({super.key});
@@ -17,54 +17,12 @@ class BackgroundExecutionPage extends StatefulWidget {
 
 class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
   static const _platformChannel = MethodChannel('com.clicker.pro/platform');
-  List<WindowInfo> _windows = [];
-  bool _loading = false;
   bool _pickingCoords = false;
-
-  List<String> _bgClickMods = [];
-  String _bgClickKey = 'F7';
-
-  @override
-  void initState() {
-    super.initState();
-    _loadHotkeyConfig();
-    _refreshWindows();
-  }
-
-  void _loadHotkeyConfig() {
-    final state = context.read<AppState>();
-    final parsed = HotkeyConfig.splitHotkey(state.hotkeyConfig.backgroundClick);
-    _bgClickMods = parsed.mods;
-    _bgClickKey = parsed.key;
-  }
 
   @override
   void dispose() {
     ScreenOverlayService.instance.stopOverlay();
     super.dispose();
-  }
-
-  Future<void> _refreshWindows() async {
-    if (!Platform.isWindows) return;
-    setState(() => _loading = true);
-    try {
-      final result = await _platformChannel.invokeMethod('enumerateWindows');
-      final list = <WindowInfo>[];
-      if (result is List) {
-        for (final item in result) {
-          if (item is Map) {
-            list.add(WindowInfo(
-              hwnd: item['hwnd'] as int,
-              title: (item['title'] as String?) ?? '',
-              className: (item['className'] as String?) ?? '',
-            ));
-          }
-        }
-      }
-      setState(() { _windows = list; _loading = false; });
-    } catch (_) {
-      setState(() => _loading = false);
-    }
   }
 
   Future<void> _pickCoordinates(BuildContext context, AppState state) async {
@@ -99,10 +57,6 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
     if (mounted) setState(() => _pickingCoords = false);
   }
 
-  void _updateBgClickHotkey(AppState state) {
-    final hotkey = HotkeyConfig.buildHotkey(_bgClickMods, _bgClickKey);
-    state.setHotkeyConfig(state.hotkeyConfig.copyWith(backgroundClick: hotkey));
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -111,6 +65,9 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
     final isDark = FluentTheme.of(context).brightness == Brightness.dark;
     final accent = FluentTheme.of(context).accentColor;
     final canStart = config.backgroundExecutionEnabled && config.targetHwnd != 0;
+    final parsedHotkey = HotkeyConfig.splitHotkey(state.hotkeyConfig.backgroundClick);
+    final mods = parsedHotkey.mods;
+    final key = parsedHotkey.key;
 
     return ScaffoldPage.scrollable(
       padding: const EdgeInsets.all(20),
@@ -129,7 +86,7 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
           _toggleRow(
             icon: FluentIcons.hide3,
             name: '后台模式',
-            desc: '开启后点击发送到目标窗口，不影响当前操作',
+            desc: '开启后各模块的点击和按键都发送到目标窗口',
             enabled: config.backgroundExecutionEnabled,
             onChanged: (v) => state.setClickerConfig(config.copyWith(backgroundExecutionEnabled: v)),
             isDark: isDark,
@@ -139,48 +96,10 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
 
           _labelRow('目标窗口', isDark),
           const SizedBox(height: 6),
-          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Expanded(
-              child: ComboBox<int>(
-                isExpanded: true,
-                placeholder: Text(config.targetWindowTitle.isEmpty ? '选择目标窗口' : config.targetWindowTitle),
-                items: _windows.map((w) => ComboBoxItem<int>(
-                  value: w.hwnd,
-                  child: Text(w.title.length > 40 ? '${w.title.substring(0, 40)}...' : w.title,
-                    style: const TextStyle(fontSize: 12)),
-                )).toList(),
-                value: _windows.any((w) => w.hwnd == config.targetHwnd) ? config.targetHwnd : null,
-                onChanged: (hwnd) {
-                  if (hwnd != null) {
-                    final win = _windows.firstWhere((w) => w.hwnd == hwnd);
-                    state.setClickerConfig(config.copyWith(
-                      targetHwnd: hwnd,
-                      targetWindowTitle: win.title,
-                    ));
-                  }
-                },
-              ),
-            ),
-            const SizedBox(width: 8),
-            Button(
-              onPressed: _loading ? null : _refreshWindows,
-              child: _loading
-                ? const SizedBox(width: 14, height: 14, child: ProgressRing(strokeWidth: 2))
-                : const Icon(FluentIcons.refresh, size: 14),
-            ),
-          ]),
-          if (config.targetHwnd != 0 &&
-              !_loading &&
-              !_windows.any((w) => w.hwnd == config.targetHwnd)) ...[
-            const SizedBox(height: 6),
-            Text('目标窗口已关闭',
-                style: TextStyle(
-                    fontSize: 12,
-                    color: FluentTheme.of(context).resources.systemFillColorCritical)),
-          ],
+          const BackgroundWindowSelector(label: '', showWarning: true),
           const SizedBox(height: 8),
 
-          _labelRow('点击坐标（相对目标窗口客户区）', isDark),
+          _labelRow('连点坐标（相对目标窗口客户区）', isDark),
           const SizedBox(height: 6),
           Row(children: [
             SizedBox(
@@ -227,16 +146,16 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
             ...HotkeyConfig.modifiers.map((mod) => Padding(
               padding: const EdgeInsets.only(right: 6),
               child: Checkbox(
-                checked: _bgClickMods.contains(mod),
+                checked: mods.contains(mod),
                 onChanged: (v) {
-                  setState(() {
-                    if (v == true) {
-                      _bgClickMods.add(mod);
-                    } else {
-                      _bgClickMods.remove(mod);
-                    }
-                  });
-                  _updateBgClickHotkey(state);
+                  final next = List<String>.from(mods);
+                  if (v == true) {
+                    if (!next.contains(mod)) next.add(mod);
+                  } else {
+                    next.remove(mod);
+                  }
+                  state.setHotkeyConfig(state.hotkeyConfig.copyWith(
+                      backgroundClick: HotkeyConfig.buildHotkey(next, key)));
                 },
                 content: Text(mod, style: const TextStyle(fontSize: 12)),
               ),
@@ -246,15 +165,15 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
               width: 100,
               child: ComboBox<String>(
                 isExpanded: true,
-                value: HotkeyConfig.keys.contains(_bgClickKey) ? _bgClickKey : null,
+                value: HotkeyConfig.keys.contains(key) ? key : null,
                 items: HotkeyConfig.keys.map((k) => ComboBoxItem<String>(
                   value: k,
                   child: Text(k, style: const TextStyle(fontSize: 12)),
                 )).toList(),
                 onChanged: (v) {
                   if (v != null) {
-                    setState(() => _bgClickKey = v);
-                    _updateBgClickHotkey(state);
+                    state.setHotkeyConfig(state.hotkeyConfig.copyWith(
+                        backgroundClick: HotkeyConfig.buildHotkey(mods, v)));
                   }
                 },
               ),

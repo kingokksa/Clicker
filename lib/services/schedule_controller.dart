@@ -47,6 +47,11 @@ class ScheduleController {
     _timer = Timer.periodic(tickPeriod, (_) => checkAll());
   }
 
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
   void dispose() {
     _disposed = true;
     _timer?.cancel();

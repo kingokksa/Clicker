@@ -468,6 +468,21 @@ class WindowsInput extends PlatformInput {
     _sendKey(vk, const KEYBD_EVENT_FLAGS(KEYEVENTF_KEYUP));
   }
 
+  Future<bool> backgroundKeyAt(int hwnd, String key, bool down) async {
+    if (hwnd == 0) return false;
+    final resolved = KeyAliasService.instance.resolve(key);
+    final vk = _vk[resolved.toLowerCase()] ??
+        (resolved.length == 1 ? resolved.toUpperCase().codeUnitAt(0) : null);
+    if (vk == null) return false;
+    try {
+      final ok = await _platformChannel
+          .invokeMethod<bool>('backgroundKey', [hwnd, vk, down]);
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> _postBackgroundKey(int vk, bool down) async {
     if (!_backgroundMode || _backgroundHwnd == 0) return false;
     try {

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../services/app_state.dart';
 import '../../services/trigger_service.dart';
+import '../../widgets/background_window_selector.dart';
 
 class TriggerPage extends StatelessWidget {
   const TriggerPage({super.key});
@@ -33,6 +34,8 @@ class TriggerPage extends StatelessWidget {
         ]),
         const SizedBox(height: 6),
         Text('满足触发条件时自动执行动作', style: TextStyle(fontSize: 13, color: subColor)),
+        const SizedBox(height: 10),
+        const BackgroundWindowSelector(),
         const SizedBox(height: 16),
         if (svc.rules.isEmpty)
           Padding(

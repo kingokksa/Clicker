@@ -32,7 +32,7 @@ class NavigatePlugin extends Plugin {
     platforms: ['windows'],
     runtime: PluginRuntime.dart,
     permissions: [PluginPermission.screen, PluginPermission.input],
-    activationEvents: ['manual'],
+    activationEvents: ['onStartup'],
     contributions: PluginContributions(pages: [
       PageContribution(id: 'navigate', title: '自动寻路', icon: 'explore_content', order: 58),
     ]),

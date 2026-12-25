@@ -142,8 +142,13 @@ class ClickService {
   void Function(String message)? onError;
   void Function(bool following)? onFollowChanged;
   void Function(ClickerConfig config)? onConfigChanged;
+  bool Function()? isHumanizeEnabled;
+  bool Function()? isBackgroundEnabled;
 
   ClickService(this._input);
+
+  bool get _humanizeOn => isHumanizeEnabled?.call() ?? true;
+  bool get _backgroundOn => isBackgroundEnabled?.call() ?? true;
 
   ClickerStatus get status => _status;
   ClickerConfig get config => _config;
@@ -206,7 +211,9 @@ class ClickService {
     _bgRunClientX = 0;
     _bgRunClientY = 0;
 
-    if (_config.backgroundExecutionEnabled && _config.targetHwnd != 0) {
+    if (_backgroundOn &&
+        _config.backgroundExecutionEnabled &&
+        _config.targetHwnd != 0) {
       if (await _windowAlive(_config.targetHwnd)) {
         _bgRun = true;
         _bgRunHwnd = _config.targetHwnd;
@@ -231,6 +238,7 @@ class ClickService {
       onConfigChanged?.call(_config.copyWith(
         backgroundExecutionEnabled: false,
         targetHwnd: 0,
+        targetWindowTitle: '',
       ));
     }
 
@@ -379,6 +387,7 @@ class ClickService {
     final baseUs = ((hasFollowTarget ? followIntervalMs : _config.intervalMs) * 1000).round();
 
     final wantsRandom = !hasFollowTarget &&
+        _humanizeOn &&
         (_config.randomDelayMinMs > 0 ||
             _config.randomDelayMaxMs > 0 ||
             _config.randomOffsetEnabled);
@@ -550,7 +559,8 @@ class ClickService {
     final baseUs = (baseMs * 1000).round().clamp(1, 1 << 30).toInt();
     var delay = baseUs;
 
-    final humanLike = following ? (fs?.humanLikeEnabled ?? false) : _config.humanLikeEnabled;
+    final humanLike = _humanizeOn &&
+        (following ? (fs?.humanLikeEnabled ?? false) : _config.humanLikeEnabled);
     if (humanLike) {
       final variation = (baseUs * 0.4).round();
       if (variation > 0) {
@@ -567,7 +577,8 @@ class ClickService {
       }
     }
 
-    final delayEnabled = following ? (fs?.randomDelayEnabled ?? false) : true;
+    final delayEnabled =
+        _humanizeOn && (following ? (fs?.randomDelayEnabled ?? false) : true);
     final lo = following ? (fs?.randomDelayMinMs ?? 0) : _config.randomDelayMinMs;
     final hi = following ? (fs?.randomDelayMaxMs ?? 0) : _config.randomDelayMaxMs;
     if (delayEnabled && lo > 0 && hi > 0) {
@@ -632,7 +643,8 @@ class ClickService {
       }
     }
 
-    if (_config.randomOffsetEnabled &&
+    if (_humanizeOn &&
+        _config.randomOffsetEnabled &&
         x >= 0 && y >= 0 &&
         (_config.touchAction == TouchAction.tap ||
             _config.touchAction == TouchAction.longPress)) {
@@ -719,7 +731,7 @@ class ClickService {
             ? _config.fixedY
             : -1);
 
-    if (!following && x < 0 && y < 0 && _config.randomOffsetEnabled) {
+    if (!following && _humanizeOn && x < 0 && y < 0 && _config.randomOffsetEnabled) {
       await _resolveAnchor();
       x = _anchorX;
       y = _anchorY;
@@ -731,8 +743,10 @@ class ClickService {
         _config.positionMode == PositionMode.fixed ||
         _config.positionMode == PositionMode.pick;
 
-    final humanLike = following ? (fs?.humanLikeEnabled ?? false) : _config.humanLikeEnabled;
-    final bezier = following ? (fs?.humanLikeBezierCurve ?? false) : _config.humanLikeBezierCurve;
+    final humanLike = _humanizeOn &&
+        (following ? (fs?.humanLikeEnabled ?? false) : _config.humanLikeEnabled);
+    final bezier = _humanizeOn &&
+        (following ? (fs?.humanLikeBezierCurve ?? false) : _config.humanLikeBezierCurve);
     if (!_bgRun && hasFixedTarget && humanLike && bezier && targetX >= 0 && targetY >= 0) {
       if (_lastMoveX != targetX || _lastMoveY != targetY) {
         await _moveMouseBezier(targetX, targetY);
@@ -741,7 +755,8 @@ class ClickService {
       }
     }
 
-    final offsetEnabled = following ? (fs?.randomOffsetEnabled ?? false) : _config.randomOffsetEnabled;
+    final offsetEnabled =
+        _humanizeOn && (following ? (fs?.randomOffsetEnabled ?? false) : _config.randomOffsetEnabled);
     if (x >= 0 && y >= 0 && offsetEnabled) {
       final p = _applyRandomOffset(x, y, following ? fs : null);
       x = p.$1;
@@ -767,7 +782,7 @@ class ClickService {
         ? _config.fixedY
         : -1;
 
-    if (x < 0 && y < 0 && _config.randomOffsetEnabled) {
+    if (_humanizeOn && x < 0 && y < 0 && _config.randomOffsetEnabled) {
       await _resolveAnchor();
       x = _anchorX;
       y = _anchorY;
@@ -778,8 +793,8 @@ class ClickService {
     final bool hasFixedTarget = _config.positionMode == PositionMode.fixed ||
         _config.positionMode == PositionMode.pick;
 
-    if (!_bgRun && hasFixedTarget && _config.humanLikeEnabled && _config.humanLikeBezierCurve &&
-        targetX >= 0 && targetY >= 0) {
+    if (!_bgRun && hasFixedTarget && _humanizeOn && _config.humanLikeEnabled &&
+        _config.humanLikeBezierCurve && targetX >= 0 && targetY >= 0) {
       if (_lastMoveX != targetX || _lastMoveY != targetY) {
         await _moveMouseBezier(targetX, targetY);
         _lastMoveX = targetX;
@@ -787,7 +802,7 @@ class ClickService {
       }
     }
 
-    if (x >= 0 && y >= 0 && _config.randomOffsetEnabled) {
+    if (_humanizeOn && x >= 0 && y >= 0 && _config.randomOffsetEnabled) {
       final p = _applyRandomOffset(x, y);
       x = p.$1;
       y = p.$2;
@@ -862,7 +877,7 @@ class ClickService {
       final item = _config.keySequence[i];
       await _input.keyPress(item.key);
       await _input.keyRelease(item.key);
-      if (_config.jitterEnabled) {
+      if (_humanizeOn && _config.jitterEnabled) {
         final jitter = _config.jitterMinMs +
             _random.nextInt(_config.jitterMaxMs - _config.jitterMinMs + 1);
         await Future.delayed(Duration(milliseconds: item.delayMs + jitter));

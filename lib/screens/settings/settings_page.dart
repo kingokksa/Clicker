@@ -79,6 +79,9 @@ class _SettingsPageState extends State<SettingsPage> {
         const Divider(style: DividerThemeData(horizontalMargin: EdgeInsets.zero)),
         _buildHotkeyRow(context, state, theme, label: '运行自动化', value: hotkeys.playMacro, field: 'playMacro', icon: FluentIcons.play),
         const Divider(style: DividerThemeData(horizontalMargin: EdgeInsets.zero)),
+        _buildHotkeyRow(context, state, theme, label: '按住连点', value: hotkeys.holdTrigger, field: 'holdTrigger', icon: FluentIcons.back),
+        const Divider(style: DividerThemeData(horizontalMargin: EdgeInsets.zero)),
+        _buildHotkeyRow(context, state, theme, label: '后台点击', value: hotkeys.backgroundClick, field: 'backgroundClick', icon: FluentIcons.remote),
       ])),
       const SizedBox(height: 12),
       _sectionCard(title: '声音反馈', icon: FluentIcons.volume2, child: _buildSoundFeedbackSection(context, state)),
@@ -177,6 +180,8 @@ class _SettingsPageState extends State<SettingsPage> {
           case 'startStopRecording': updated = hk.copyWith(startStopRecording: hotkeyStr); break;
           case 'emergencyStop': updated = hk.copyWith(emergencyStop: hotkeyStr); break;
           case 'playMacro': updated = hk.copyWith(playMacro: hotkeyStr); break;
+          case 'holdTrigger': updated = hk.copyWith(holdTrigger: hotkeyStr); break;
+          case 'backgroundClick': updated = hk.copyWith(backgroundClick: hotkeyStr); break;
           default: return;
         }
         state.setHotkeyConfig(updated);

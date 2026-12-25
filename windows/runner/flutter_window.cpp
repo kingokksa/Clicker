@@ -836,8 +836,29 @@ static std::vector<uint8_t> _captureAnnotatedBgra(int x, int y, int w, int h, in
     return out;
   }
   HBITMAP oldBmp = (HBITMAP)SelectObject(mem, dib);
-  SetStretchBltMode(mem, HALFTONE);
-  StretchBlt(mem, 0, 0, outW, outH, screen, x, y, w, h, SRCCOPY);
+  {
+    std::vector<uint8_t> srcPixels;
+    CaptureRegionBgra(x, y, w, h, srcPixels);
+    BITMAPINFO srcBmi = {};
+    srcBmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    srcBmi.bmiHeader.biWidth = w;
+    srcBmi.bmiHeader.biHeight = -h;
+    srcBmi.bmiHeader.biPlanes = 1;
+    srcBmi.bmiHeader.biBitCount = 32;
+    srcBmi.bmiHeader.biCompression = BI_RGB;
+    void* srcBits = nullptr;
+    HDC srcMem = CreateCompatibleDC(screen);
+    HBITMAP srcDib = CreateDIBSection(srcMem, &srcBmi, DIB_RGB_COLORS, &srcBits, nullptr, 0);
+    if (srcDib && srcBits && srcPixels.size() >= static_cast<size_t>(w) * h * 4) {
+      memcpy(srcBits, srcPixels.data(), static_cast<size_t>(w) * h * 4);
+      HBITMAP oldSrc = (HBITMAP)SelectObject(srcMem, srcDib);
+      SetStretchBltMode(mem, HALFTONE);
+      StretchBlt(mem, 0, 0, outW, outH, srcMem, 0, 0, w, h, SRCCOPY);
+      SelectObject(srcMem, oldSrc);
+    }
+    if (srcDib) DeleteObject(srcDib);
+    DeleteDC(srcMem);
+  }
 
   if (!marks.empty()) {
     SetBkMode(mem, TRANSPARENT);
@@ -2031,17 +2052,29 @@ bool FlutterWindow::OnCreate() {
           double dpiScale = dpi / 96.0;
           int physX = static_cast<int>(x * dpiScale);
           int physY = static_cast<int>(y * dpiScale);
-          HDC hdc = GetDC(nullptr);
-          COLORREF color = GetPixel(hdc, physX, physY);
-          ReleaseDC(nullptr, hdc);
-          int r = GetRValue(color);
-          int g = GetGValue(color);
-          int b = GetBValue(color);
+          int r = 0, g = 0, b = 0;
+          if (g_capture_hwnd && IsWindow(g_capture_hwnd)) {
+            std::vector<uint8_t> px;
+            CaptureRegionBgra(physX, physY, 1, 1, px);
+            if (px.size() >= 4) {
+              b = px[0];
+              g = px[1];
+              r = px[2];
+            }
+          } else {
+            HDC hdc = GetDC(nullptr);
+            COLORREF color = GetPixel(hdc, physX, physY);
+            ReleaseDC(nullptr, hdc);
+            r = GetRValue(color);
+            g = GetGValue(color);
+            b = GetBValue(color);
+          }
+          int colorValue = b | (g << 8) | (r << 16);
           flutter::EncodableMap colorMap;
           colorMap[flutter::EncodableValue("r")] = flutter::EncodableValue(r);
           colorMap[flutter::EncodableValue("g")] = flutter::EncodableValue(g);
           colorMap[flutter::EncodableValue("b")] = flutter::EncodableValue(b);
-          colorMap[flutter::EncodableValue("value")] = flutter::EncodableValue(static_cast<int>(color));
+          colorMap[flutter::EncodableValue("value")] = flutter::EncodableValue(colorValue);
           result->Success(flutter::EncodableValue(colorMap));
         } else if (call.method_name() == "captureScreenRect") {
           const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
@@ -2349,6 +2382,60 @@ bool FlutterWindow::OnCreate() {
           int64_t hwnd = (args && !args->empty()) ? GetInt64(args->at(0)) : 0;
           g_capture_hwnd = reinterpret_cast<HWND>(static_cast<intptr_t>(hwnd));
           result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "getClientSize") {
+          const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
+          HWND hwnd = (args && !args->empty())
+                          ? reinterpret_cast<HWND>(static_cast<intptr_t>(GetInt64(args->at(0))))
+                          : nullptr;
+          int cw = 0, ch = 0;
+          if (hwnd && IsWindow(hwnd)) {
+            RECT rc = {};
+            if (GetClientRect(hwnd, &rc)) {
+              cw = rc.right - rc.left;
+              ch = rc.bottom - rc.top;
+            }
+          }
+          flutter::EncodableMap sizeMap;
+          sizeMap[flutter::EncodableValue("width")] = flutter::EncodableValue(cw);
+          sizeMap[flutter::EncodableValue("height")] = flutter::EncodableValue(ch);
+          result->Success(flutter::EncodableValue(sizeMap));
+        } else if (call.method_name() == "getClientScreenOrigin") {
+          const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
+          HWND hwnd = (args && !args->empty())
+                          ? reinterpret_cast<HWND>(static_cast<intptr_t>(GetInt64(args->at(0))))
+                          : nullptr;
+          POINT origin = {0, 0};
+          if (hwnd && IsWindow(hwnd)) ClientToScreen(hwnd, &origin);
+          flutter::EncodableMap ptMap;
+          ptMap[flutter::EncodableValue("x")] = flutter::EncodableValue(static_cast<int>(origin.x));
+          ptMap[flutter::EncodableValue("y")] = flutter::EncodableValue(static_cast<int>(origin.y));
+          result->Success(flutter::EncodableValue(ptMap));
+        } else if (call.method_name() == "screenToClientPoint") {
+          const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
+          if (!args || args->size() < 3) {
+            result->Error("INVALID_ARGS", "Expected [hwnd, x, y]");
+            return;
+          }
+          HWND hwnd = reinterpret_cast<HWND>(static_cast<intptr_t>(GetInt64(args->at(0))));
+          POINT pt = {GetInt(args->at(1)), GetInt(args->at(2))};
+          if (hwnd && IsWindow(hwnd)) ScreenToClient(hwnd, &pt);
+          flutter::EncodableMap ptMap;
+          ptMap[flutter::EncodableValue("x")] = flutter::EncodableValue(static_cast<int>(pt.x));
+          ptMap[flutter::EncodableValue("y")] = flutter::EncodableValue(static_cast<int>(pt.y));
+          result->Success(flutter::EncodableValue(ptMap));
+        } else if (call.method_name() == "clientToScreenPoint") {
+          const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
+          if (!args || args->size() < 3) {
+            result->Error("INVALID_ARGS", "Expected [hwnd, x, y]");
+            return;
+          }
+          HWND hwnd = reinterpret_cast<HWND>(static_cast<intptr_t>(GetInt64(args->at(0))));
+          POINT pt = {GetInt(args->at(1)), GetInt(args->at(2))};
+          if (hwnd && IsWindow(hwnd)) ClientToScreen(hwnd, &pt);
+          flutter::EncodableMap ptMap;
+          ptMap[flutter::EncodableValue("x")] = flutter::EncodableValue(static_cast<int>(pt.x));
+          ptMap[flutter::EncodableValue("y")] = flutter::EncodableValue(static_cast<int>(pt.y));
+          result->Success(flutter::EncodableValue(ptMap));
         } else if (call.method_name() == "showDetectionBoxes") {
           const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
           if (!args || args->size() < 1) {
