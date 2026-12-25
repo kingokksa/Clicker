@@ -2093,18 +2093,25 @@ List<ApiAction> _moduleActions(AppState state) => [
         group: 'trigger',
         summary: '新增触发器',
         description: 'triggerType 可取 interval/image/color/ocr/window/file/hotkey/group，'
-            'actionType 可取 run_automation/click/key/http/log。',
+            '也可取图像识别页的 imageMatch/colorMatch/colorChange/colorDisappear/'
+            'textMatch/objectDetect/elementMatch；'
+            'actionType 可取 run_automation/click/clickTargetCenter/key/startClicker/'
+            'stopClicker/runMacro/followClicker/http/log。',
         inputSchema: objSchema({
           'name': strField('触发器名称'),
           'enabled': boolField('是否启用', def: true),
           'triggerType': strField('触发类型', enumValues: const [
-            'interval', 'image', 'color', 'ocr', 'window', 'file', 'hotkey', 'group'
+            'interval', 'image', 'color', 'ocr', 'window', 'file', 'hotkey', 'group',
+            'imageMatch', 'colorMatch', 'colorChange', 'colorDisappear',
+            'textMatch', 'objectDetect', 'elementMatch',
           ]),
           'trigger': objField('触发条件参数', {}, const []),
           'actionType': strField('动作类型', enumValues: const [
-            'run_automation', 'click', 'key', 'http', 'log'
+            'run_automation', 'click', 'clickTargetCenter', 'key',
+            'startClicker', 'stopClicker', 'runMacro', 'followClicker', 'http', 'log',
           ]),
           'action': objField('动作参数', {}, const []),
+          'intervalMs': intField('检查间隔毫秒', min: 100, max: 60000, def: 500),
         }, const ['name', 'triggerType', 'actionType']),
         handler: (args) async {
           final rule = TriggerRule(
@@ -2115,6 +2122,7 @@ List<ApiAction> _moduleActions(AppState state) => [
             trigger: requireMap(args, 'trigger'),
             actionType: asString(args['actionType']) ?? 'run_automation',
             action: requireMap(args, 'action'),
+            intervalMs: optionalInt(args, 'intervalMs', 500),
           );
           await state.triggerService.add(rule);
           return rule.toJson();
@@ -2124,7 +2132,8 @@ List<ApiAction> _moduleActions(AppState state) => [
         name: 'trigger_update',
         group: 'trigger',
         summary: '修改触发器',
-        description: '按 id 修改触发器，patch 可含 name/enabled/triggerType/trigger/actionType/action。',
+        description: '按 id 修改触发器，patch 可含 name/enabled/triggerType/trigger/'
+            'actionType/action/intervalMs。',
         inputSchema: objSchema({
           'id': strField('触发器 id'),
           'patch': objField('要修改的字段', {}, const [], true),
@@ -2150,6 +2159,10 @@ List<ApiAction> _moduleActions(AppState state) => [
           }
           if (patch['action'] is Map) {
             rule.action = Map<String, dynamic>.from(patch['action'] as Map);
+          }
+          if (patch['intervalMs'] is num) {
+            rule.intervalMs =
+                (patch['intervalMs'] as num).toInt().clamp(100, 60000);
           }
           await state.triggerService.save();
           return rule.toJson();

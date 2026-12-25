@@ -378,6 +378,10 @@ class AppState extends ChangeNotifier {
         isBackgroundEnabled: () =>
             _pluginEnabled('background_execution') &&
             _clickerConfig.backgroundExecutionEnabled,
+        getClickService: () => _clickService,
+        getAutomations: () => _automations,
+        runAutomation: (automation) => runAutomation(automation),
+        isAutoClickEnabled: () => _clickerConfig.autoClickEnabled,
         onRunAutomation: (name) async {
           for (final a in _automations) {
             if (a.name == name) {

@@ -215,6 +215,10 @@ class MobileAppState extends ChangeNotifier {
       _triggerService = TriggerService(
         input: _platformInput,
         hotkeyService: _hotkeyService,
+        getClickService: () => _clickService,
+        getAutomations: () => _automations,
+        runAutomation: (automation) => runAutomation(automation),
+        isAutoClickEnabled: () => _clickerConfig.autoClickEnabled,
         onRunAutomation: (name) async {
           for (final a in _automations) {
             if (a.name == name) {
@@ -325,6 +329,7 @@ class MobileAppState extends ChangeNotifier {
       await _reregisterAutomationHotkeys();
 
       _holdTriggerKeys = _storage.loadHoldTriggerKeys();
+      _registerHoldTriggerKeys();
 
       _initScheduleController();
       _schedules.start();
@@ -709,13 +714,33 @@ class MobileAppState extends ChangeNotifier {
   void setHoldTriggerKeys(List<HoldTriggerKey> keys) {
     _holdTriggerKeys = keys;
     _storage.saveHoldTriggerKeys(keys);
+    _registerHoldTriggerKeys();
     notifyListeners();
   }
 
   void addHoldTriggerKey(HoldTriggerKey key) {
     _holdTriggerKeys = [..._holdTriggerKeys, key];
     _storage.saveHoldTriggerKeys(_holdTriggerKeys);
+    _registerHoldTriggerKeys();
     notifyListeners();
+  }
+
+  /// 把启用的按住触发项交给无障碍服务，按住硬件键时连续执行。
+  void _registerHoldTriggerKeys() {
+    if (!Platform.isAndroid) return;
+    final configs = _holdTriggerKeys
+        .where((k) => k.enabled)
+        .map((k) => <String, dynamic>{
+              'triggerKey': k.triggerKey,
+              'action': k.action == HoldTriggerAction.touchLongPress
+                  ? 'touchLongPress'
+                  : 'tap',
+              'intervalMs': k.intervalMs.toInt(),
+              'targetX': k.targetX,
+              'targetY': k.targetY,
+            })
+        .toList();
+    _platformInput.invokeMethod('registerHoldTriggerKeys', configs);
   }
 
   void updateHoldTriggerKey(String id, HoldTriggerKey key) {
@@ -724,12 +749,14 @@ class MobileAppState extends ChangeNotifier {
         if (k.id == id) key else k,
     ];
     _storage.saveHoldTriggerKeys(_holdTriggerKeys);
+    _registerHoldTriggerKeys();
     notifyListeners();
   }
 
   void removeHoldTriggerKey(String id) {
     _holdTriggerKeys = _holdTriggerKeys.where((k) => k.id != id).toList();
     _storage.saveHoldTriggerKeys(_holdTriggerKeys);
+    _registerHoldTriggerKeys();
     notifyListeners();
   }
 
@@ -743,6 +770,7 @@ class MobileAppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _triggerService.stop();
     _schedules.dispose();
     _clickService.dispose();
     _macroService.dispose();

@@ -24,6 +24,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
+import android.view.KeyEvent
 import android.graphics.Canvas
 import android.view.View
 import android.view.WindowManager
@@ -262,6 +263,32 @@ class MainActivity : FlutterActivity() {
                         result.success(listOf(center[0], center[1]))
                     }
                 }
+            }
+            "registerHoldTriggerKeys" -> {
+                val list = args as? List<*>
+                val triggers = list?.mapNotNull { item ->
+                    val m = item as? Map<*, *> ?: return@mapNotNull null
+                    val keyName = (m["triggerKey"] as? String ?: "").lowercase()
+                    val code = when (keyName) {
+                        "volume_down", "volumedown", "音量减" -> KeyEvent.KEYCODE_VOLUME_DOWN
+                        "volume_up", "volumeup", "音量加" -> KeyEvent.KEYCODE_VOLUME_UP
+                        else -> -1
+                    }
+                    if (code < 0) return@mapNotNull null
+                    HoldTriggerSpec(
+                        code,
+                        m["action"] as? String ?: "tap",
+                        (m["intervalMs"] as? Number)?.toLong() ?: 50L,
+                        (m["targetX"] as? Number)?.toFloat() ?: 0f,
+                        (m["targetY"] as? Number)?.toFloat() ?: 0f,
+                    )
+                } ?: emptyList()
+                ClickerAccessibilityService.instance?.configureHoldTriggers(triggers)
+                result.success(true)
+            }
+            "unregisterHoldTriggerKeys" -> {
+                ClickerAccessibilityService.instance?.configureHoldTriggers(emptyList())
+                result.success(true)
             }
             "captureScreenRect" -> {
                 captureScreenRect(args, result)

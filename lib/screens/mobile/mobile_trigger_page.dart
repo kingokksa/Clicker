@@ -37,9 +37,12 @@ class MobileTriggerPage extends StatelessWidget {
                     child: ListTile(
                       title: Text(rule.name),
                       subtitle: Text(
-                          '${rule.triggerLabel} → ${rule.actionLabel}',
+                          '${rule.triggerLabel} → ${rule.actionLabel}'
+                          '${isVisionTrigger(rule.triggerType) ? ' · 图像识别页管理' : ''}',
                           style: const TextStyle(fontSize: 12)),
-                      onTap: () => _editRule(context, svc, rule),
+                      onTap: isVisionTrigger(rule.triggerType)
+                          ? null
+                          : () => _editRule(context, svc, rule),
                       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                         Switch(
                           value: rule.enabled,

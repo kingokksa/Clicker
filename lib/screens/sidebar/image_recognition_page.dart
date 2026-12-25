@@ -5,12 +5,11 @@ import 'dart:io';
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import '../../services/local_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:archive/archive.dart';
 import '../../services/app_state.dart';
+import '../../services/trigger_service.dart';
 
-import '../../services/screen_monitor_service.dart';
 import '../../services/vision_service.dart';
 import '../../services/image_import_service.dart';
 import '../../services/vision_plugin.dart';
@@ -21,9 +20,6 @@ import '../../widgets/debounced_text_box.dart';
 import '../../widgets/click_settings_panel.dart';
 import '../../models/click_settings.dart';
 import '../../services/screen_overlay_service.dart';
-import '../../services/key_alias_service.dart';
-import '../../services/plugin/plugin_manager.dart';
-import '../../services/platform/windows_input.dart';
 import '../../models/execution_config.dart';
 import '../../models/script_model.dart';
 import 'automation_page.dart';
@@ -134,42 +130,33 @@ class ImageRecognitionPage extends StatefulWidget {
 
 class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
   int _selectedTab = 0;
-  final ScreenMonitorService _monitor = ScreenMonitorService();
   final VisionService _vision = VisionService.instance;
-
-  final String _ocrLanguage = 'zh-Hans-CN';
 
   bool _initialized = false;
 
-  final List<_TriggerEntry> _triggers = [];
-  Timer? _triggerCheckTimer;
-  final Map<String, DateTime> _triggerLastFired = {};
-  final Map<String, VisionMatchResult> _lastDetectionResults = {};
+  TriggerService? _engine;
   String? _highlightedTriggerId;
-  final Map<String, String> _triggerStatus = {};
-  final Map<String, DateTime> _triggerLastCheck = {};
-  final Map<String, int> _triggerHitCount = {};
-  final Map<String, DateTime> _triggerLastHit = {};
-  final Map<String, DateTime> _followMissSince = {};
-  final Map<String, (int, int)> _followTarget = {};
-  String? _followTriggerId;
 
-  static const _platformChannel = MethodChannel('com.clicker.pro/platform');
+  static const Set<String> _visionTriggerTypes = {
+    'colorMatch',
+    'colorChange',
+    'colorDisappear',
+    'imageMatch',
+    'textMatch',
+    'objectDetect',
+    'elementMatch',
+  };
 
-  StreamSubscription? _emergencyStopSub;
+  bool get _triggerRunning => _engine?.running ?? false;
+
+  List<_TriggerEntry> get _triggers => (_engine?.rules ?? const <TriggerRule>[])
+      .where((rule) => _visionTriggerTypes.contains(rule.triggerType))
+      .map(_entryOf)
+      .toList();
 
   @override
   void initState() {
     super.initState();
-    _emergencyStopSub = AppState.onEmergencyStopSignal.listen((_) {
-      if (_triggerRunning && mounted) {
-        setState(() {
-          _triggerRunning = false;
-          _stopTriggerChecker();
-        });
-        debugPrint('[条件触发] 紧急停止');
-      }
-    });
     Future.delayed(const Duration(milliseconds: 100), () {
       if (mounted) _initAndLoad();
     });
@@ -177,7 +164,6 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
 
   Future<void> _initAndLoad() async {
     await _initPlugins();
-    await _loadPersistedData();
     if (mounted) setState(() => _initialized = true);
   }
 
@@ -259,425 +245,142 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
     }
   }
 
-  static const _kTriggersKey = 'img_rec_triggers';
-
-  Future<void> _loadPersistedData() async {
-    final prefs = LocalStorage.instance;
-
-    final triggersJson = prefs.getString(_kTriggersKey);
-    if (triggersJson != null) {
+  _TriggerEntry _entryOf(TriggerRule rule) {
+    final t = rule.trigger;
+    final a = rule.action;
+    int intOf(Map<String, dynamic> m, String k, int def) =>
+        (m[k] as num?)?.toInt() ?? def;
+    double doubleOf(Map<String, dynamic> m, String k, double def) =>
+        (m[k] as num?)?.toDouble() ?? def;
+    TemplateData? template;
+    final rawTemplate = t['templateData'];
+    if (rawTemplate is Map) {
       try {
-        final list = jsonDecode(triggersJson) as List;
-        for (final m in list) {
-          final tx = (m['x'] as num?)?.toInt() ?? 0;
-          final ty = (m['y'] as num?)?.toInt() ?? 0;
-          final tw = (m['w'] as num?)?.toInt() ?? 100;
-          final th = (m['h'] as num?)?.toInt() ?? 100;
-          final ax = (m['actionX'] as num?)?.toInt() ?? 0;
-          final ay = (m['actionY'] as num?)?.toInt() ?? 0;
-          _triggers.add(_TriggerEntry(
-            id: m['id'] ?? '',
-            name: m['name'] ?? '',
-            conditionType: _TriggerConditionType.values.firstWhere(
-              (e) => e.name == m['conditionType'], orElse: () => _TriggerConditionType.colorMatch),
-            actionType: _TriggerActionType.values.firstWhere(
-              (e) => e.name == m['actionType'], orElse: () => _TriggerActionType.click),
-            enabled: m['enabled'] ?? true,
-            x: tx, y: ty, w: tw, h: th,
-            matchThreshold: (m['matchThreshold'] as num?)?.toDouble() ?? 0.8,
-            targetText: m['targetText'] ?? '',
-            textMatchMode: _TextMatchMode.values.firstWhere(
-              (e) => e.name == m['textMatchMode'], orElse: () => _TextMatchMode.fuzzy),
-            targetObjectClass: m['targetObjectClass'] ?? '',
-            detectConfidence: (m['detectConfidence'] as num?)?.toDouble() ?? 0.5,
-            targetElementName: m['targetElementName'] ?? '',
-            targetElementId: m['targetElementId'] ?? '',
-            targetElementType: m['targetElementType'] ?? '',
-            actionX: ax == 0 && ay == 0 ? tx + tw ~/ 2 : ax,
-            actionY: ax == 0 && ay == 0 ? ty + th ~/ 2 : ay,
-            actionKey: m['actionKey'] ?? '',
-            macroId: m['macroId'] ?? '',
-            intervalMs: m['intervalMs'] ?? 500,
-            showTrackingBox: m['showTrackingBox'] ?? true,
-            followDeadzonePx: m['followDeadzonePx'] ?? 8,
-            followToleranceMs: m['followToleranceMs'] ?? 800,
-            clickSettings: ClickSettings.fromJson(
-              m['clickSettings'] is Map ? Map<String, dynamic>.from(m['clickSettings'] as Map) : const {}),
-            templateData: () {
-              final td = m['templateData'];
-              if (td == null) return null;
-              try {
-                return TemplateData(
-                  width: td['width'] as int,
-                  height: td['height'] as int,
-                  pixels: base64Decode(td['pixels'] as String),
-                );
-              } catch (_) { return null; }
-            }(),
-          ));
-        }
+        template = TemplateData(
+          width: (rawTemplate['width'] as num).toInt(),
+          height: (rawTemplate['height'] as num).toInt(),
+          pixels: base64Decode(rawTemplate['pixels'] as String),
+        );
       } catch (_) {}
     }
-
-    if (mounted) setState(() {});
+    final argb = (t['targetColor'] as num?)?.toInt();
+    final rawClick = a['clickSettings'];
+    return _TriggerEntry(
+      id: rule.id,
+      name: rule.name,
+      conditionType: _TriggerConditionType.values.firstWhere(
+        (e) => e.name == rule.triggerType,
+        orElse: () => _TriggerConditionType.colorMatch,
+      ),
+      actionType: _TriggerActionType.values.firstWhere(
+        (e) => e.name == rule.actionType,
+        orElse: () => _TriggerActionType.click,
+      ),
+      enabled: rule.enabled,
+      x: intOf(t, 'x', 0),
+      y: intOf(t, 'y', 0),
+      w: intOf(t, 'w', 100),
+      h: intOf(t, 'h', 100),
+      targetColor: argb == null ? null : Color(argb),
+      templateData: template,
+      matchThreshold: doubleOf(t, 'threshold', 0.8),
+      targetText: t['text'] as String? ?? t['target'] as String? ?? '',
+      textMatchMode: _TextMatchMode.values.firstWhere(
+        (e) => e.name == (t['textMode'] ?? t['textMatchMode']),
+        orElse: () => _TextMatchMode.fuzzy,
+      ),
+      targetObjectClass: t['objectClass'] as String? ?? '',
+      detectConfidence: doubleOf(t, 'confidence', 0.5),
+      targetElementName: t['elementName'] as String? ?? '',
+      targetElementId: t['elementId'] as String? ?? '',
+      targetElementType: t['elementType'] as String? ?? '',
+      actionX: intOf(a, 'x', 0),
+      actionY: intOf(a, 'y', 0),
+      actionKey: a['key'] as String? ?? '',
+      macroId: a['macroId'] as String? ?? '',
+      intervalMs: rule.intervalMs,
+      showTrackingBox: t['showTrackingBox'] as bool? ?? true,
+      followDeadzonePx: intOf(a, 'deadzonePx', 8),
+      followToleranceMs: intOf(a, 'toleranceMs', 800),
+      clickSettings: rawClick is Map
+          ? ClickSettings.fromJson(Map<String, dynamic>.from(rawClick))
+          : ClickSettings(),
+    );
   }
 
+  TriggerRule _ruleOf(_TriggerEntry entry) => TriggerRule(
+        id: entry.id,
+        name: entry.name,
+        enabled: entry.enabled,
+        triggerType: entry.conditionType.name,
+        trigger: {
+          'x': entry.x,
+          'y': entry.y,
+          'w': entry.w,
+          'h': entry.h,
+          if (entry.targetColor != null)
+            'targetColor': entry.targetColor!.toARGB32(),
+          'threshold': entry.matchThreshold,
+          'text': entry.targetText,
+          'textMode': entry.textMatchMode.name,
+          'objectClass': entry.targetObjectClass,
+          'confidence': entry.detectConfidence,
+          'elementName': entry.targetElementName,
+          'elementId': entry.targetElementId,
+          'elementType': entry.targetElementType,
+          'showTrackingBox': entry.showTrackingBox,
+          if (entry.templateData != null)
+            'templateData': {
+              'width': entry.templateData!.width,
+              'height': entry.templateData!.height,
+              'pixels': base64Encode(entry.templateData!.pixels),
+            },
+        },
+        actionType: entry.actionType.name,
+        action: {
+          'x': entry.actionX,
+          'y': entry.actionY,
+          'key': entry.actionKey,
+          'macroId': entry.macroId,
+          'clickSettings': entry.clickSettings.toJson(),
+          'deadzonePx': entry.followDeadzonePx,
+          'toleranceMs': entry.followToleranceMs,
+        },
+        intervalMs: entry.intervalMs,
+      );
 
-
-
-  Future<void> _saveTriggers() async {
-    final prefs = LocalStorage.instance;
-    final list = _triggers.map((t) => {
-      'id': t.id, 'name': t.name,
-      'conditionType': t.conditionType.name,
-      'actionType': t.actionType.name,
-      'enabled': t.enabled,
-      'x': t.x, 'y': t.y, 'w': t.w, 'h': t.h,
-      'matchThreshold': t.matchThreshold,
-      'targetText': t.targetText,
-      'textMatchMode': t.textMatchMode.name,
-      'targetObjectClass': t.targetObjectClass,
-      'detectConfidence': t.detectConfidence,
-      'targetElementName': t.targetElementName,
-      'targetElementId': t.targetElementId,
-      'targetElementType': t.targetElementType,
-      'actionX': t.actionX, 'actionY': t.actionY,
-      'actionKey': t.actionKey, 'macroId': t.macroId, 'intervalMs': t.intervalMs,
-      'showTrackingBox': t.showTrackingBox,
-      'followDeadzonePx': t.followDeadzonePx,
-      'followToleranceMs': t.followToleranceMs,
-      'clickSettings': t.clickSettings.toJson(),
-      if (t.templateData != null) 'templateData': {
-        'width': t.templateData!.width,
-        'height': t.templateData!.height,
-        'pixels': base64Encode(t.templateData!.pixels),
-      },
-    }).toList();
-    await prefs.setString(_kTriggersKey, jsonEncode(list));
-  }
-
-  bool _triggerRunning = false;
-
-  int _effectiveInterval(_TriggerEntry t) {
-    final base = t.intervalMs < 100 ? 100 : t.intervalMs;
-    final expensive = t.conditionType == _TriggerConditionType.imageMatch ||
-        t.conditionType == _TriggerConditionType.textMatch ||
-        t.conditionType == _TriggerConditionType.objectDetect ||
-        t.conditionType == _TriggerConditionType.elementMatch;
-    return expensive && base < 1000 ? 1000 : base;
-  }
-
-  void _startTriggerChecker() {
-    _triggerCheckTimer?.cancel();
-    final enabledTriggers = _triggers.where((t) => t.enabled).toList();
-    if (enabledTriggers.isEmpty) return;
-
-    var interval = enabledTriggers.map(_effectiveInterval).reduce((a, b) => a < b ? a : b);
-    if (interval < 100) interval = 100;
-
-    debugPrint('[条件触发] 启动检测: interval=${interval}ms, triggers=${enabledTriggers.length}');
-    _triggerCheckTimer = Timer.periodic(Duration(milliseconds: interval), (_) => _checkTriggers());
-  }
-
-  void _stopTriggerChecker() {
-    _triggerCheckTimer?.cancel();
-    _triggerCheckTimer = null;
-    ScreenOverlayService.instance.hideDetectionBoxes();
-    _stopFollowClicker();
-  }
-
-  bool _checkingTriggers = false;
-
-  Future<void> _checkTriggers() async {
-    if (!_triggerRunning || _checkingTriggers) return;
-    _checkingTriggers = true;
-    try {
-    final now = DateTime.now();
-    for (final trigger in List.of(_triggers)) {
-      if (!trigger.enabled) {
-        if (_followTriggerId == trigger.id) _stopFollowClicker(trigger.id);
-        continue;
-      }
-
-      final lastCheck = _triggerLastCheck[trigger.id];
-      if (lastCheck != null && now.difference(lastCheck).inMilliseconds < _effectiveInterval(trigger)) continue;
-      _triggerLastCheck[trigger.id] = now;
-
-      bool conditionMet = false;
-      String statusText = '';
-      try {
-        switch (trigger.conditionType) {
-          case _TriggerConditionType.colorMatch:
-            final color = await _monitor.getPixelColor(trigger.x + trigger.w ~/ 2, trigger.y + trigger.h ~/ 2);
-            if (color == null) continue;
-            if (trigger.targetColor != null) {
-              final diff = _colorDiff(color, trigger.targetColor!);
-              conditionMet = diff < 40;
-            } else {
-              final lastColor = _triggerLastColors[trigger.id];
-              if (lastColor == null) {
-                _triggerLastColors[trigger.id] = color;
-              } else {
-                conditionMet = _colorDiff(color, lastColor) > 30;
-                if (conditionMet) _triggerLastColors[trigger.id] = color;
-              }
-            }
-            break;
-          case _TriggerConditionType.colorChange:
-            final color = await _monitor.getPixelColor(trigger.x + trigger.w ~/ 2, trigger.y + trigger.h ~/ 2);
-            if (color == null) continue;
-            final lastColor = _triggerLastColors[trigger.id];
-            if (lastColor == null) {
-              _triggerLastColors[trigger.id] = color;
-            } else {
-              final diff = _colorDiff(color, lastColor);
-              if (diff > 30) {
-                conditionMet = true;
-                _triggerLastColors[trigger.id] = color;
-              }
-            }
-            break;
-          case _TriggerConditionType.colorDisappear:
-            final color = await _monitor.getPixelColor(trigger.x + trigger.w ~/ 2, trigger.y + trigger.h ~/ 2);
-            if (color == null) continue;
-            if (trigger.targetColor != null) {
-              final diff = _colorDiff(color, trigger.targetColor!);
-              conditionMet = diff > 60;
-            } else {
-              final brightness = (color.r * 0.299 + color.g * 0.587 + color.b * 0.114);
-              final lastColor = _triggerLastColors[trigger.id];
-              if (lastColor != null) {
-                final lastBrightness = (lastColor.r * 0.299 + lastColor.g * 0.587 + lastColor.b * 0.114);
-                conditionMet = (brightness - lastBrightness).abs() > 0.3;
-              }
-              _triggerLastColors[trigger.id] = color;
-            }
-            break;
-          case _TriggerConditionType.imageMatch:
-            if (trigger.templateData != null) {
-              debugPrint('[图像匹配] 开始: region=(${trigger.x},${trigger.y},${trigger.w},${trigger.h}) tpl=(${trigger.templateData!.width}x${trigger.templateData!.height}) pixels=${trigger.templateData!.pixels.length} threshold=${trigger.matchThreshold}');
-              final result = await _vision.findImage(
-                regionX: trigger.x, regionY: trigger.y, regionW: trigger.w, regionH: trigger.h,
-                template: trigger.templateData!,
-                threshold: trigger.matchThreshold,
-              );
-              conditionMet = result != null;
-              final best = _vision.lastBestScore;
-              statusText = conditionMet
-                  ? '匹配成功 score=${result.score.toStringAsFixed(2)}'
-                  : (best != null ? '未找到匹配 (最高 ${best.toStringAsFixed(2)})' : '未找到匹配');
-              debugPrint('[图像匹配] 结果: $statusText');
-
-              if (conditionMet) {
-                _lastDetectionResults[trigger.id] = VisionMatchResult(
-                  x: result.x - trigger.x, y: result.y - trigger.y,
-                  width: result.width, height: result.height, score: result.score,
-                );
-              }
-            } else {
-              debugPrint('[图像匹配] templateData为null');
-            }
-            break;
-          case _TriggerConditionType.textMatch:
-            if (trigger.targetText.isNotEmpty) {
-              final ocrResult = await _vision.ocrRegion(
-                x: trigger.x, y: trigger.y, w: trigger.w, h: trigger.h,
-                language: _ocrLanguage,
-              );
-              if (ocrResult == null) {
-                statusText = 'OCR不可用(返回null)';
-              } else if (ocrResult.hasError && !ocrResult.hasText) {
-                statusText = 'OCR错误: ${ocrResult.error}';
-              } else if (!ocrResult.hasText) {
-                statusText = '未识别到文字';
-              } else {
-                conditionMet = _matchText(ocrResult.text, trigger.targetText, trigger.textMatchMode);
-                statusText = conditionMet ? '匹配成功: "${ocrResult.text}"' : '不匹配: 识别到"${ocrResult.text}"';
-                if (conditionMet) {
-                  _lastDetectionResults[trigger.id] = VisionMatchResult(
-                    x: 0, y: 0, width: trigger.w, height: trigger.h, score: 1.0,
-                  );
-                }
-              }
-            } else {
-              statusText = '未设置目标文字';
-            }
-            break;
-          case _TriggerConditionType.objectDetect:
-            final pluginManager = VisionPluginManager.instance;
-            final detector = pluginManager.getPluginForCapability(VisionCapability.objectDetect);
-            if (detector == null) {
-              statusText = '无检测插件(需安装ONNX Runtime+模型)';
-            } else if (!detector.isAvailable) {
-              final ok = await pluginManager.ensureInitialized(detector.info.id);
-              if (!ok || !detector.isAvailable) {
-                statusText = '检测插件不可用: ${detector.info.name}（请检查ONNX Runtime和模型是否已安装）';
-              } else {
-                final detections = await detector.detectObjects(
-                  regionX: trigger.x, regionY: trigger.y, regionW: trigger.w, regionH: trigger.h,
-                  targetLabel: trigger.targetObjectClass.isNotEmpty ? trigger.targetObjectClass : null,
-                  confidence: trigger.detectConfidence,
-                );
-                conditionMet = detections.isNotEmpty;
-                statusText = conditionMet ? '检测到${detections.length}个目标' : '未检测到目标';
-                debugPrint('[条件触发] 目标检测: trigger=${trigger.name} found=${detections.length} met=$conditionMet');
-                if (conditionMet && detections.isNotEmpty) {
-                  _lastDetectionResults[trigger.id] = detections.first;
-                  if (trigger.showTrackingBox) {
-                    final boxes = detections.map((d) => {
-                      'x': trigger.x + d.x,
-                      'y': trigger.y + d.y,
-                      'w': d.width,
-                      'h': d.height,
-                      'confidence': d.score,
-                      'class_name': d.label ?? '',
-                    }).toList();
-                    _showOverlayBoxes(boxes);
-                  }
-                } else if (trigger.showTrackingBox) {
-                  ScreenOverlayService.instance.hideDetectionBoxes();
-                }
-              }
-            } else {
-              await pluginManager.ensureInitialized(detector.info.id);
-              final detections = await detector.detectObjects(
-                regionX: trigger.x, regionY: trigger.y, regionW: trigger.w, regionH: trigger.h,
-                targetLabel: trigger.targetObjectClass.isNotEmpty ? trigger.targetObjectClass : null,
-                confidence: trigger.detectConfidence,
-              );
-              conditionMet = detections.isNotEmpty;
-              statusText = conditionMet ? '检测到${detections.length}个目标' : '未检测到目标';
-              debugPrint('[条件触发] 目标检测: trigger=${trigger.name} found=${detections.length} met=$conditionMet');
-              if (conditionMet && detections.isNotEmpty) {
-                _lastDetectionResults[trigger.id] = detections.first;
-                if (trigger.showTrackingBox) {
-                  final boxes = detections.map((d) => {
-                    'x': trigger.x + d.x,
-                    'y': trigger.y + d.y,
-                    'w': d.width,
-                    'h': d.height,
-                    'confidence': d.score,
-                    'class_name': d.label ?? '',
-                  }).toList();
-                  _showOverlayBoxes(boxes);
-                }
-              } else if (trigger.showTrackingBox) {
-                ScreenOverlayService.instance.hideDetectionBoxes();
-              }
-            }
-            break;
-          case _TriggerConditionType.elementMatch:
-            if (_elementSummary(trigger) == '未设置') {
-              statusText = '未设置控件条件';
-            } else {
-              final el = await _vision.findElement(
-                name: trigger.targetElementName.isEmpty ? null : trigger.targetElementName,
-                automationId: trigger.targetElementId.isEmpty ? null : trigger.targetElementId,
-                controlType: trigger.targetElementType.isEmpty ? null : trigger.targetElementType,
-              );
-              conditionMet = el != null;
-              if (el != null) {
-                final label = el.name.isNotEmpty ? el.name : el.controlType;
-                statusText = '找到控件: $label';
-                _lastDetectionResults[trigger.id] = VisionMatchResult(
-                  x: el.x - trigger.x, y: el.y - trigger.y,
-                  width: el.width, height: el.height, score: 1.0, label: label,
-                );
-                if (trigger.showTrackingBox) {
-                  ScreenOverlayService.instance.showDetectionBoxes([{
-                    'x': el.x, 'y': el.y, 'w': el.width, 'h': el.height,
-                    'confidence': 1.0, 'class_name': label,
-                  }]);
-                }
-              } else {
-                statusText = '未找到控件';
-                if (trigger.showTrackingBox) {
-                  ScreenOverlayService.instance.hideDetectionBoxes();
-                }
-              }
-            }
-            break;
-        }
-      } catch (e) {
-        statusText = '异常: $e';
-        debugPrint('[条件触发] 检测异常 trigger=${trigger.name} type=${trigger.conditionType.name}: $e');
-      }
-
-      _triggerStatus[trigger.id] = statusText;
-      _triggerLastCheck[trigger.id] = now;
-
-      if (conditionMet) {
-        _triggerLastFired[trigger.id] = now;
-        _triggerHitCount[trigger.id] = (_triggerHitCount[trigger.id] ?? 0) + 1;
-        _triggerLastHit[trigger.id] = now;
-      }
-
-      if (trigger.actionType == _TriggerActionType.followClicker) {
-        if (conditionMet) {
-          await _runFollowClicker(trigger);
-        } else {
-          _handleFollowMiss(trigger);
-        }
-      } else if (conditionMet) {
-        await _executeTriggerAction(trigger);
-      }
-    }
-    if (mounted) setState(() {});
-    } finally {
-      _checkingTriggers = false;
-    }
-  }
-
-  final Map<String, Color> _triggerLastColors = {};
-
-  double _colorDiff(Color a, Color b) {
-    final dr = ((a.r - b.r) * 255).round().abs();
-    final dg = ((a.g - b.g) * 255).round().abs();
-    final db = ((a.b - b.b) * 255).round().abs();
-    return (dr + dg + db) / 3.0;
-  }
-
-  Future<void> _runFollowClicker(_TriggerEntry t) async {
-    _followMissSince.remove(t.id);
-    final det = _lastDetectionResults[t.id];
-    final cx = det != null ? t.x + det.centerX : t.x + t.w ~/ 2;
-    final cy = det != null ? t.y + det.centerY : t.y + t.h ~/ 2;
-    final svc = context.read<AppState>().clickService;
-    final prev = _followTarget[t.id];
-    if (_followTriggerId == t.id && prev != null) {
-      final moved = (cx - prev.$1).abs() + (cy - prev.$2).abs();
-      if (moved < t.followDeadzonePx) {
-        _triggerStatus[t.id] = '连点中 (${prev.$1}, ${prev.$2}) ${t.clickSettings.intervalMs}ms';
-        return;
-      }
-    }
-    _followTarget[t.id] = (cx, cy);
-    _followTriggerId = t.id;
-    svc.setFollowTarget(cx, cy, t.clickSettings);
-    if (!svc.isRunning) await svc.start();
-    _triggerStatus[t.id] = svc.isRunning ? '连点中 ($cx, $cy) ${t.clickSettings.intervalMs}ms' : '连点未启动';
-  }
-
-  void _handleFollowMiss(_TriggerEntry t) {
-    if (_followTriggerId != t.id) return;
-    final since = _followMissSince.putIfAbsent(t.id, DateTime.now);
-    final missed = DateTime.now().difference(since).inMilliseconds;
-    if (missed < t.followToleranceMs) {
-      _triggerStatus[t.id] = '暂时未找到目标 (${missed}ms)';
-      return;
-    }
-    _stopFollowClicker(t.id);
-  }
-
-  void _stopFollowClicker([String? id]) {
-    final owner = _followTriggerId;
-    if (owner == null) return;
-    if (id != null && owner != id) return;
-    _followTriggerId = null;
-    _followTarget.remove(owner);
-    _followMissSince.remove(owner);
-    context.read<AppState>().clickService.stop();
-    _triggerStatus[owner] = '已停止连点';
+  _TriggerEntry _entryFromConfig(_TriggerConfig c,
+      {String? id, bool enabled = true}) {
+    return _TriggerEntry(
+      id: id ?? DateTime.now().microsecondsSinceEpoch.toString(),
+      name: c.name,
+      conditionType: c.conditionType,
+      actionType: c.actionType,
+      enabled: enabled,
+      x: c.x,
+      y: c.y,
+      w: c.w,
+      h: c.h,
+      targetColor: c.targetColor,
+      templateData: c.templateData,
+      matchThreshold: c.matchThreshold,
+      targetText: c.targetText,
+      textMatchMode: c.textMatchMode,
+      targetObjectClass: c.targetObjectClass,
+      detectConfidence: c.detectConfidence,
+      targetElementName: c.targetElementName,
+      targetElementId: c.targetElementId,
+      targetElementType: c.targetElementType,
+      actionX: c.actionX,
+      actionY: c.actionY,
+      actionKey: c.actionKey,
+      macroId: c.macroId,
+      intervalMs: c.intervalMs,
+      showTrackingBox: c.showTrackingBox,
+      followDeadzonePx: c.followDeadzonePx,
+      followToleranceMs: c.followToleranceMs,
+      clickSettings: c.clickSettings,
+    );
   }
 
   void _highlightTriggerRegion(_TriggerEntry t) {
@@ -687,146 +390,6 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
   void _clearHighlight() {
     if (_highlightedTriggerId != null) {
       setState(() => _highlightedTriggerId = null);
-    }
-  }
-
-  static String _normalizeText(String text) {
-    return text
-      .replaceAll(RegExp(r'[\s\u3000]+'), '')
-      .replaceAll(RegExp(r'[^\w\u4e00-\u9fff\u3040-\u309f\u30a0-\u30ff]+'), '')
-      .toLowerCase();
-  }
-
-  bool _matchText(String ocrText, String target, _TextMatchMode mode) {
-    switch (mode) {
-      case _TextMatchMode.contains:
-        return ocrText.contains(target);
-      case _TextMatchMode.notContains:
-        return !ocrText.contains(target);
-      case _TextMatchMode.equals:
-        return ocrText.trim() == target.trim();
-      case _TextMatchMode.regex:
-        try {
-          return RegExp(target).hasMatch(ocrText);
-        } catch (_) {
-          return false;
-        }
-      case _TextMatchMode.fuzzy:
-        final normOcr = _normalizeText(ocrText);
-        final normTarget = _normalizeText(target);
-        if (normTarget.isEmpty) return false;
-        return normOcr.contains(normTarget);
-    }
-  }
-
-  Future<void> _showOverlayBoxes(List<Map<String, dynamic>> boxes) async {
-    final origin = await _vision.captureOrigin();
-    if (origin.$1 != 0 || origin.$2 != 0) {
-      for (final b in boxes) {
-        b['x'] = ((b['x'] as num?)?.toInt() ?? 0) + origin.$1;
-        b['y'] = ((b['y'] as num?)?.toInt() ?? 0) + origin.$2;
-      }
-    }
-    await ScreenOverlayService.instance.showDetectionBoxes(boxes);
-  }
-
-  Future<void> _clickCapturePoint(int x, int y, {int button = 0}) async {
-    final state = context.read<AppState>();
-    final hwnd = state.backgroundHwnd;
-    final useBg = Platform.isWindows &&
-        hwnd != 0 &&
-        state.clickerConfig.backgroundExecutionEnabled &&
-        PluginManager.instance.isEnabled('background_execution');
-    if (useBg) {
-      await _platformChannel.invokeMethod('backgroundClick', [hwnd, x, y, button, 0]);
-    } else {
-      final p = await _vision.captureToScreenPoint(x, y);
-      await _platformChannel.invokeMethod('sendClick', [p.$1, p.$2, button]);
-    }
-  }
-
-  Future<void> _executeTriggerAction(_TriggerEntry trigger) async {
-    switch (trigger.actionType) {
-      case _TriggerActionType.click:
-        var ax = trigger.actionX;
-        var ay = trigger.actionY;
-        if (ax == 0 && ay == 0) {
-          ax = trigger.x + trigger.w ~/ 2;
-          ay = trigger.y + trigger.h ~/ 2;
-          debugPrint('[触发动作] click 坐标未设置，回落到区域中心');
-        }
-        debugPrint('[触发动作] click ($ax, $ay)');
-        await _clickCapturePoint(ax, ay);
-        break;
-      case _TriggerActionType.clickTargetCenter:
-        final det = _lastDetectionResults[trigger.id];
-        final cx = det != null ? trigger.x + det.centerX : trigger.x + trigger.w ~/ 2;
-        final cy = det != null ? trigger.y + det.centerY : trigger.y + trigger.h ~/ 2;
-        debugPrint('[触发动作] clickTargetCenter region=(${trigger.x},${trigger.y},${trigger.w},${trigger.h}) det=$det => ($cx, $cy)');
-        await _clickCapturePoint(cx, cy);
-        break;
-      case _TriggerActionType.keyPress:
-        if (trigger.actionKey.isNotEmpty) {
-          final spec = KeyAliasService.instance.resolve(trigger.actionKey);
-          if (KeyAliasService.isMouseKey(spec)) {
-            final button = KeyAliasService.mouseButtonOf(spec);
-            final idx = _mouseButtonIndex(button);
-            if (button == 'scrollUp' || button == 'scrollDown') {
-              await context.read<AppState>().platformInput.mouseScroll(
-                  dy: button == 'scrollUp' ? 1 : -1);
-            } else if (idx != null) {
-              await _clickCapturePoint(trigger.actionX, trigger.actionY, button: idx);
-            } else {
-              final p = await _vision.captureToScreenPoint(
-                  trigger.actionX, trigger.actionY);
-              await context.read<AppState>().platformInput.mouseClick(
-                  x: p.$1, y: p.$2, button: button);
-            }
-          } else {
-            final state = context.read<AppState>();
-            final input = state.platformInput;
-            final hwnd = state.backgroundHwnd;
-            final useBg = Platform.isWindows &&
-                hwnd != 0 &&
-                state.clickerConfig.backgroundExecutionEnabled &&
-                PluginManager.instance.isEnabled('background_execution');
-            var sent = false;
-            if (useBg && input is WindowsInput) {
-              sent = await input.backgroundKeyAt(hwnd, spec, true);
-              await input.backgroundKeyAt(hwnd, spec, false);
-            }
-            if (!sent) {
-              await input.keyPress(spec);
-              await input.keyRelease(spec);
-            }
-          }
-        }
-        break;
-      case _TriggerActionType.startClicker:
-        final startSvc = context.read<AppState>().clickService;
-        if (!startSvc.isRunning) {
-          if (!context.read<AppState>().clickerConfig.autoClickEnabled) {
-            _triggerStatus[trigger.id] = '自动连点未启用';
-          } else {
-            await startSvc.start();
-            _triggerStatus[trigger.id] = startSvc.isRunning ? '连点中' : '连点未启动';
-          }
-        }
-        break;
-      case _TriggerActionType.stopClicker:
-        context.read<AppState>().clickService.stop();
-        break;
-      case _TriggerActionType.followClicker:
-        break;
-      case _TriggerActionType.runMacro:
-        if (trigger.macroId.isNotEmpty) {
-          final state = context.read<AppState>();
-          final automation = state.automations.where((m) => m.id == trigger.macroId).firstOrNull;
-          if (automation != null) {
-            state.runAutomation(automation);
-          }
-        }
-        break;
     }
   }
 
@@ -854,10 +417,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
 
   @override
   void dispose() {
-    _emergencyStopSub?.cancel();
-    _stopTriggerChecker();
     ScreenOverlayService.instance.stopOverlay();
-    _monitor.dispose();
     super.dispose();
   }
 
@@ -876,6 +436,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
     }
 
     final state = context.watch<AppState>();
+    _engine = state.triggerService;
 
     return ScaffoldPage.scrollable(
       padding: const EdgeInsets.all(20),
@@ -907,7 +468,14 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
         ]),
         const SizedBox(height: 16),
 
-        if (_selectedTab == 0) ..._buildTriggers(isDark, state),
+        if (_selectedTab == 0)
+          ListenableBuilder(
+            listenable: state.triggerService,
+            builder: (context, _) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: _buildTriggers(isDark, state),
+            ),
+          ),
         if (_selectedTab == 1) const _AdvancedModelsTab(),
         if (_selectedTab == 2) const _ElementInspectorTab(),
         if (_selectedTab == 3) const _ImageTestTab(),
@@ -940,10 +508,11 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
 
 
   List<Widget> _buildTriggers(bool isDark, AppState state) {
+    final svc = state.triggerService;
     final cardBg = FluentTheme.of(context).resources.cardBackgroundFillColorDefault;
     final ocrPlugins = _vision.getPluginsFor(VisionCapability.ocr);
     final enabledCount = _triggers.where((t) => t.enabled).length;
-    final totalHits = _triggerHitCount.values.fold<int>(0, (a, b) => a + b);
+    final totalHits = svc.hitCount.values.fold<int>(0, (a, b) => a + b);
     final stoppedColor = FluentTheme.of(context).resources.textFillColorSecondary;
     return [
       Row(children: [
@@ -972,7 +541,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
             if (_triggerRunning)
               FilledButton(
                 style: ButtonStyle(backgroundColor: WidgetStateProperty.all(FluentTheme.of(context).resources.systemFillColorCritical)),
-                onPressed: () { setState(() { _triggerRunning = false; _stopTriggerChecker(); }); },
+                onPressed: svc.stop,
                 child: const Row(mainAxisSize: MainAxisSize.min, children: [
                   Icon(FluentIcons.stop, size: 12),
                   SizedBox(width: 4),
@@ -981,10 +550,12 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
               )
             else
               FilledButton(
-                onPressed: _triggers.isEmpty ? null : () {
-                  setState(() { _triggerRunning = true; });
-                  _startTriggerChecker();
-                },
+                onPressed: _triggers.isEmpty
+                    ? null
+                    : () {
+                        svc.start();
+                        svc.syncHotkeys();
+                      },
                 child: const Row(mainAxisSize: MainAxisSize.min, children: [
                   Icon(FluentIcons.play, size: 12),
                   SizedBox(width: 4),
@@ -1091,8 +662,9 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
     final condColor = FluentTheme.of(context).accentColor;
     final condIcon = _conditionIcon(t.conditionType);
     final isHighlighted = _highlightedTriggerId == t.id;
-    final hits = _triggerHitCount[t.id] ?? 0;
-    final lastHit = _triggerLastHit[t.id];
+    final svc = state.triggerService;
+    final hits = svc.hitCount[t.id] ?? 0;
+    final lastHit = svc.lastHit[t.id];
     final muted = FluentTheme.of(context).resources.textFillColorSecondary;
     return MouseRegion(
       onEnter: (_) => _highlightTriggerRegion(t),
@@ -1144,66 +716,42 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
                               borderRadius: BorderRadius.circular(4),
                             ),
                           ),
-                          ToggleSwitch(checked: t.enabled, onChanged: (v) { setState(() => t.enabled = v); _saveTriggers(); if (_triggerRunning) _startTriggerChecker(); }),
+                          ToggleSwitch(checked: t.enabled, onChanged: (v) => svc.setEnabled(t.id, v)),
                           const SizedBox(width: 4),
-                          IconButton(icon: Icon(FluentIcons.edit, size: 12, color: state.accentColor), onPressed: () async {
-                            final result = await showDialog<_TriggerConfig>(context: context, builder: (_) => _AddTriggerDialog(
-                              initialX: t.x, initialY: t.y, initialW: t.w, initialH: t.h,
-                              onPickActionPos: _startPick,
-                              onCaptureTemplate: _captureTemplate,
-                              initialTrigger: t,
-                            ));
-                            if (result != null) {
-                              setState(() {
-                                final idx = _triggers.indexOf(t);
-                                if (idx >= 0) {
-                                  _triggers[idx] = _TriggerEntry(
-                                    id: t.id,
-                                    name: result.name,
-                                    conditionType: result.conditionType,
-                                    actionType: result.actionType,
-                                    enabled: t.enabled,
-                                    x: result.x, y: result.y, w: result.w, h: result.h,
-                                    targetColor: result.targetColor,
-                                    templateData: result.templateData,
-                                    matchThreshold: result.matchThreshold,
-                                    targetText: result.targetText,
-                                    textMatchMode: result.textMatchMode,
-                                    targetObjectClass: result.targetObjectClass,
-                                    detectConfidence: result.detectConfidence,
-                                    targetElementName: result.targetElementName,
-                                    targetElementId: result.targetElementId,
-                                    targetElementType: result.targetElementType,
-                                    actionX: result.actionX, actionY: result.actionY,
-                                    actionKey: result.actionKey,
-                                    macroId: result.macroId,
-                                    intervalMs: result.intervalMs,
-                                    showTrackingBox: result.showTrackingBox,
-                                    followDeadzonePx: result.followDeadzonePx,
-                                    followToleranceMs: result.followToleranceMs,
-                                    clickSettings: result.clickSettings,
-                                  );
-                                }
-                              });
-                              _saveTriggers();
-                              if (_triggerRunning) _startTriggerChecker();
-                            }
-                          }),
+                          IconButton(
+                            icon: Icon(FluentIcons.edit,
+                                size: 12, color: state.accentColor),
+                            onPressed: () async {
+                              final result = await showDialog<_TriggerConfig>(
+                                context: context,
+                                builder: (_) => _AddTriggerDialog(
+                                  initialX: t.x,
+                                  initialY: t.y,
+                                  initialW: t.w,
+                                  initialH: t.h,
+                                  onPickActionPos: _startPick,
+                                  onCaptureTemplate: _captureTemplate,
+                                  initialTrigger: t,
+                                ),
+                              );
+                              if (result == null) return;
+                              await svc.update(
+                                t.id,
+                                _ruleOf(_entryFromConfig(result,
+                                    id: t.id, enabled: t.enabled)),
+                              );
+                            },
+                          ),
                           const SizedBox(width: 2),
-                          IconButton(icon: Icon(FluentIcons.delete, size: 12, color: FluentTheme.of(context).resources.systemFillColorCritical.withValues(alpha: 0.7)), onPressed: () {
-                            setState(() {
-                              _triggers.remove(t);
-                              _triggerHitCount.remove(t.id);
-                              _triggerLastHit.remove(t.id);
-                              _triggerStatus.remove(t.id);
-                              _triggerLastFired.remove(t.id);
-                              _triggerLastCheck.remove(t.id);
-                              _lastDetectionResults.remove(t.id);
-                            });
-                            if (_followTriggerId == t.id) _stopFollowClicker(t.id);
-                            _saveTriggers();
-                            if (_triggerRunning) _startTriggerChecker();
-                          }),
+                          IconButton(
+                            icon: Icon(FluentIcons.delete,
+                                size: 12,
+                                color: FluentTheme.of(context)
+                                    .resources
+                                    .systemFillColorCritical
+                                    .withValues(alpha: 0.7)),
+                            onPressed: () => svc.remove(t.id),
+                          ),
                         ]),
                         const SizedBox(height: 8),
                         IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1255,16 +803,12 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
                           SizedBox(width: 80, child: DebouncedTextBox(
                             value: t.intervalMs,
                             min: 100, max: 5000,
-                            onChanged: (v) {
-                              setState(() => t.intervalMs = v);
-                              _saveTriggers();
-                              if (_triggerRunning) _startTriggerChecker();
-                            },
+                            onChanged: (v) => svc.setInterval(t.id, v),
                           )),
                           const SizedBox(width: 6),
                           Text('ms', style: TextStyle(fontSize: 11, color: muted)),
                         ]),
-                        if (_triggerRunning && _triggerStatus.containsKey(t.id)) ...[
+                        if (_triggerRunning && svc.status.containsKey(t.id)) ...[
                           const SizedBox(height: 6),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1275,7 +819,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
                             child: Row(children: [
                               Icon(FluentIcons.info, size: 10, color: muted),
                               const SizedBox(width: 4),
-                              Expanded(child: Text(_triggerStatus[t.id]!, style: TextStyle(fontSize: 10, color: muted))),
+                              Expanded(child: Text(svc.status[t.id]!, style: TextStyle(fontSize: 10, color: muted))),
                             ]),
                           ),
                         ],
@@ -1335,18 +879,6 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
     );
   }
 
-  int? _mouseButtonIndex(String button) {
-    switch (button) {
-      case 'left':
-        return 0;
-      case 'right':
-        return 1;
-      case 'middle':
-        return 2;
-    }
-    return null;
-  }
-
   String _actionSummary(_TriggerEntry t) {
     switch (t.actionType) {
       case _TriggerActionType.click:
@@ -1393,44 +925,19 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
     final sw = screen?.width ?? 1920;
     final sh = screen?.height ?? 1080;
 
-    final result = await showDialog<_TriggerConfig>(context: context, builder: (ctx) => _AddTriggerDialog(
-      initialX: 0, initialY: 0,
-      initialW: sw, initialH: sh,
-      onPickActionPos: _startPick,
-      onCaptureTemplate: _captureTemplate,
-    ));
-    if (result != null && mounted) {
-      setState(() {
-        _triggers.add(_TriggerEntry(
-          id: DateTime.now().millisecondsSinceEpoch.toString(),
-          name: result.name,
-          conditionType: result.conditionType,
-          actionType: result.actionType,
-          x: result.x, y: result.y, w: result.w, h: result.h,
-          targetColor: result.targetColor,
-          templateData: result.templateData,
-          matchThreshold: result.matchThreshold,
-          targetText: result.targetText,
-          textMatchMode: result.textMatchMode,
-          targetObjectClass: result.targetObjectClass,
-          detectConfidence: result.detectConfidence,
-          targetElementName: result.targetElementName,
-          targetElementId: result.targetElementId,
-          targetElementType: result.targetElementType,
-          actionX: result.actionX, actionY: result.actionY,
-          actionKey: result.actionKey,
-          macroId: result.macroId,
-          intervalMs: result.intervalMs,
-          showTrackingBox: result.showTrackingBox,
-          followDeadzonePx: result.followDeadzonePx,
-          followToleranceMs: result.followToleranceMs,
-          clickSettings: result.clickSettings,
-          enabled: true,
-        ));
-      });
-      _saveTriggers();
-      if (_triggerRunning) _startTriggerChecker();
-    }
+    final result = await showDialog<_TriggerConfig>(
+      context: context,
+      builder: (ctx) => _AddTriggerDialog(
+        initialX: 0,
+        initialY: 0,
+        initialW: sw,
+        initialH: sh,
+        onPickActionPos: _startPick,
+        onCaptureTemplate: _captureTemplate,
+      ),
+    );
+    if (result == null || !mounted) return;
+    await state.triggerService.add(_ruleOf(_entryFromConfig(result)));
   }
 
   void _addTriggerFromImage(bool isDark, AppState state) async {
@@ -1440,66 +947,58 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
     if (screen == null || !mounted) return;
 
     var hits = await _vision.findImageAll(
-      regionX: 0, regionY: 0, regionW: screen.width, regionH: screen.height,
-      template: template, threshold: 0.8, maxResults: 1,
+      regionX: 0,
+      regionY: 0,
+      regionW: screen.width,
+      regionH: screen.height,
+      template: template,
+      threshold: 0.8,
+      maxResults: 1,
     );
     if (hits.isEmpty && mounted) {
       hits = await _vision.findImageAll(
-        regionX: 0, regionY: 0, regionW: screen.width, regionH: screen.height,
-        template: template, threshold: 0.8, maxResults: 1,
+        regionX: 0,
+        regionY: 0,
+        regionW: screen.width,
+        regionH: screen.height,
+        template: template,
+        threshold: 0.8,
+        maxResults: 1,
         scales: const [1.0, 1.25, 1.5, 2.0],
       );
     }
     if (!mounted) return;
 
     if (hits.isEmpty) {
-      await showDialog<void>(context: context, builder: (ctx) => ContentDialog(
-        title: const Text('没有找到'),
-        content: const Text('屏幕上没有找到与这张图片匹配的区域。请换一张更清晰、更独特的图片，或先让目标画面显示在屏幕上。'),
-        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('好'))],
-      ));
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => ContentDialog(
+          title: const Text('没有找到'),
+          content: const Text(
+              '屏幕上没有找到与这张图片匹配的区域。请换一张更清晰、更独特的图片，或先让目标画面显示在屏幕上。'),
+          actions: [
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('好')),
+          ],
+        ),
+      );
       return;
     }
 
     final hit = hits.first;
-    final result = await showDialog<_TriggerConfig>(context: context, builder: (ctx) => _AddTriggerDialog(
-      initialX: hit.x, initialY: hit.y,
-      initialW: hit.width, initialH: hit.height,
-      onPickActionPos: _startPick,
-      onCaptureTemplate: _captureTemplate,
-    ));
-    if (result != null && mounted) {
-      setState(() {
-        _triggers.add(_TriggerEntry(
-          id: DateTime.now().millisecondsSinceEpoch.toString(),
-          name: result.name,
-          conditionType: result.conditionType,
-          actionType: result.actionType,
-          x: result.x, y: result.y, w: result.w, h: result.h,
-          targetColor: result.targetColor,
-          templateData: result.templateData,
-          matchThreshold: result.matchThreshold,
-          targetText: result.targetText,
-          textMatchMode: result.textMatchMode,
-          targetObjectClass: result.targetObjectClass,
-          detectConfidence: result.detectConfidence,
-          targetElementName: result.targetElementName,
-          targetElementId: result.targetElementId,
-          targetElementType: result.targetElementType,
-          actionX: result.actionX, actionY: result.actionY,
-          actionKey: result.actionKey,
-          macroId: result.macroId,
-          intervalMs: result.intervalMs,
-          showTrackingBox: result.showTrackingBox,
-          followDeadzonePx: result.followDeadzonePx,
-          followToleranceMs: result.followToleranceMs,
-          clickSettings: result.clickSettings,
-          enabled: true,
-        ));
-      });
-      _saveTriggers();
-      if (_triggerRunning) _startTriggerChecker();
-    }
+    final result = await showDialog<_TriggerConfig>(
+      context: context,
+      builder: (ctx) => _AddTriggerDialog(
+        initialX: hit.x,
+        initialY: hit.y,
+        initialW: hit.width,
+        initialH: hit.height,
+        onPickActionPos: _startPick,
+        onCaptureTemplate: _captureTemplate,
+      ),
+    );
+    if (result == null || !mounted) return;
+    await state.triggerService.add(_ruleOf(_entryFromConfig(result)));
   }
 }
 

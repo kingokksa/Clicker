@@ -62,9 +62,17 @@ class TriggerPage extends StatelessWidget {
                           style: TextStyle(fontSize: 12, color: subColor)),
                     ]),
               ),
+              if (isVisionTrigger(rule.triggerType))
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Text('图像识别页管理',
+                      style: TextStyle(fontSize: 11, color: subColor)),
+                ),
               IconButton(
                 icon: const Icon(FluentIcons.edit, size: 14),
-                onPressed: () => _editRule(context, svc, rule),
+                onPressed: isVisionTrigger(rule.triggerType)
+                    ? null
+                    : () => _editRule(context, svc, rule),
               ),
               IconButton(
                 icon: const Icon(FluentIcons.delete, size: 14),
