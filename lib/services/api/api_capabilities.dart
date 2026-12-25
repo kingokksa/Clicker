@@ -811,7 +811,12 @@ List<ApiAction> _visionActions() => [
             scales: _parseScales(args),
           );
           if (matches.isEmpty) {
-            return {'found': false, 'templateId': template.id};
+            final score = VisionService.instance.lastBestScore;
+            return {
+              'found': false,
+              'templateId': template.id,
+              if (score != null) 'bestScore': score,
+            };
           }
           return {
             'found': true,
