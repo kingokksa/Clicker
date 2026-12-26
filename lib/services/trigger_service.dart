@@ -12,6 +12,7 @@ import '../models/script_model.dart';
 import 'app_logger.dart';
 import 'click_service.dart';
 import 'condition_evaluator.dart';
+import 'exclusion_region_service.dart';
 import 'hotkey_service.dart';
 import 'key_alias_service.dart';
 import 'local_storage.dart';
@@ -531,6 +532,13 @@ class TriggerService extends ChangeNotifier {
     }
   }
 
+  Future<bool> _excludedPoint(int x, int y) async {
+    if (!ExclusionRegionService.instance.hasEnabled) return false;
+    final origin = await _vision.captureOrigin();
+    return ExclusionRegionService.instance
+        .containsScreenPoint(origin.$1 + x, origin.$2 + y);
+  }
+
   Future<(bool, String)> _evalCondition(
       String type, Map<String, dynamic> t, String ruleId) async {
     try {
@@ -552,6 +560,7 @@ class TriggerService extends ChangeNotifier {
           if (color == null) return (false, '颜色格式错误');
           final x = (t['x'] as num?)?.toInt() ?? 0;
           final y = (t['y'] as num?)?.toInt() ?? 0;
+          if (await _excludedPoint(x, y)) return (false, '已排除');
           final pixel = await _vision.getPixelColor(x, y);
           if (pixel == null) return (false, '取色失败');
           final met = _colorDiff(pixel, Color(color)) <=
@@ -621,6 +630,9 @@ class TriggerService extends ChangeNotifier {
           final y = (t['y'] as num?)?.toInt() ?? 0;
           final w = (t['w'] as num?)?.toInt() ?? 100;
           final h = (t['h'] as num?)?.toInt() ?? 100;
+          if (await _excludedPoint(x + w ~/ 2, y + h ~/ 2)) {
+            return (false, '已排除');
+          }
           final pixel = await _vision.getPixelColor(x + w ~/ 2, y + h ~/ 2);
           if (pixel == null) return (false, '取色失败');
           final target = _colorOf(t['targetColor']);
@@ -709,7 +721,7 @@ class TriggerService extends ChangeNotifier {
           final y = (t['y'] as num?)?.toInt() ?? 0;
           final w = (t['w'] as num?)?.toInt() ?? 100;
           final h = (t['h'] as num?)?.toInt() ?? 100;
-          final detections = await detector.detectObjects(
+          final rawDetections = await detector.detectObjects(
             regionX: x,
             regionY: y,
             regionW: w,
@@ -719,6 +731,15 @@ class TriggerService extends ChangeNotifier {
                 : null,
             confidence: (t['confidence'] as num?)?.toDouble() ?? 0.5,
           );
+          var detections = rawDetections;
+          if (ExclusionRegionService.instance.hasEnabled) {
+            final origin = await _vision.captureOrigin();
+            detections = rawDetections
+                .where((d) => !ExclusionRegionService.instance.containsScreenPoint(
+                    origin.$1 + x + d.x + d.width ~/ 2,
+                    origin.$2 + y + d.y + d.height ~/ 2))
+                .toList();
+          }
           if (detections.isEmpty) {
             if (t['showTrackingBox'] == true) {
               ScreenOverlayService.instance.hideDetectionBoxes();

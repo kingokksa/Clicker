@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'app_paths.dart';
+import 'exclusion_region_service.dart';
 import 'screen_overlay_service.dart';
 import 'vision_overlay_service.dart';
 import 'vision_plugin.dart';
@@ -188,6 +189,33 @@ class VisionService {
     return TemplateData(pixels: pixels, width: w, height: h);
   }
 
+  Future<List<MatchResult>> _filterMatchResults(List<MatchResult> matches) async {
+    if (!ExclusionRegionService.instance.hasEnabled) return matches;
+    final origin = await captureOrigin();
+    final ex = ExclusionRegionService.instance;
+    return matches
+        .where((m) => !ex.containsScreenPoint(
+            origin.$1 + m.centerX, origin.$2 + m.centerY))
+        .toList();
+  }
+
+  Future<List<OcrLine>> _filterOcrLines(List<OcrLine> lines) async {
+    if (!ExclusionRegionService.instance.hasEnabled) return lines;
+    final origin = await captureOrigin();
+    final ex = ExclusionRegionService.instance;
+    return lines
+        .where((l) => !ex.containsScreenPoint(
+            origin.$1 + l.x + l.width ~/ 2, origin.$2 + l.y + l.height ~/ 2))
+        .toList();
+  }
+
+  Future<bool> _ocrRegionExcluded(int x, int y, int w, int h) async {
+    if (!ExclusionRegionService.instance.hasEnabled) return false;
+    final origin = await captureOrigin();
+    return ExclusionRegionService.instance.containsScreenPoint(
+        origin.$1 + x + w ~/ 2, origin.$2 + y + h ~/ 2);
+  }
+
   Future<List<MatchResult>> findImageAll({
     required int regionX,
     required int regionY,
@@ -201,6 +229,9 @@ class VisionService {
     bool showOverlay = true,
   }) async {
     final limit = maxResults < 1 ? 1 : maxResults;
+    final requestCount = ExclusionRegionService.instance.hasEnabled
+        ? (limit + 16).clamp(1, 200)
+        : limit;
     final effectiveScales = scales ?? defaultScales;
     final multiScale = effectiveScales.length > 1;
 
@@ -224,27 +255,31 @@ class VisionService {
           templateWidth: template.width,
           templateHeight: template.height,
           threshold: threshold,
-          maxResults: limit,
+          maxResults: requestCount,
         ).timeout(const Duration(seconds: 15));
         final out = <MatchResult>[];
         for (final r in results) {
           if (r.score < threshold) continue;
           out.add(MatchResult(x: r.x, y: r.y, width: r.width, height: r.height, score: r.score));
-          if (out.length >= limit) break;
+          if (out.length >= requestCount) break;
         }
-        if (showOverlay) VisionOverlayService.instance.showMatches(out);
-        return out;
+        final filtered = await _filterMatchResults(out);
+        if (showOverlay) VisionOverlayService.instance.showMatches(filtered);
+        return filtered.take(limit).toList();
       } catch (e) {
         debugPrint('[findImage] plugin异常: $e');
       }
     }
 
-    return _findImageDirect(
+    final raw = await _findImageDirect(
       regionX, regionY, regionW, regionH, template, threshold,
-      maxResults: limit,
+      maxResults: requestCount,
       scales: effectiveScales,
-      showOverlay: showOverlay,
+      showOverlay: false,
     );
+    final filtered = await _filterMatchResults(raw);
+    if (showOverlay) VisionOverlayService.instance.showMatches(filtered);
+    return filtered.take(limit).toList();
   }
 
   Future<MatchResult?> findImage({
@@ -384,6 +419,9 @@ class VisionService {
     String language = 'zh-Hans-CN',
     String? pluginId,
   }) async {
+    if (await _ocrRegionExcluded(x, y, w, h)) {
+      return const OcrResult(text: '');
+    }
     VisionPlugin? plugin;
     if (pluginId != null) {
       plugin = _pluginManager.getPlugin(pluginId);
@@ -464,11 +502,12 @@ class VisionService {
           x: x, y: y, w: w, h: h, language: language,
         ).timeout(const Duration(seconds: 30));
         if (result.lines.isNotEmpty) {
-          VisionOverlayService.instance.showOcrLines(result.lines);
-          return result.lines;
+          final lines = await _filterOcrLines(result.lines);
+          VisionOverlayService.instance.showOcrLines(lines);
+          return lines;
         }
         if (result.text.isNotEmpty) {
-          final lines = [
+          final lines = await _filterOcrLines([
             OcrLine(
               text: result.text,
               x: result.x,
@@ -476,7 +515,7 @@ class VisionService {
               width: result.width,
               height: result.height,
             ),
-          ];
+          ]);
           VisionOverlayService.instance.showOcrLines(lines);
           return lines;
         }
@@ -488,7 +527,7 @@ class VisionService {
 
     final fallback = await _ocrDirect(x, y, w, h, language);
     if (fallback == null || fallback.text.isEmpty) return const <OcrLine>[];
-    final lines = [
+    final lines = await _filterOcrLines([
       OcrLine(
         text: fallback.text,
         x: fallback.x,
@@ -496,7 +535,7 @@ class VisionService {
         width: fallback.width,
         height: fallback.height,
       ),
-    ];
+    ]);
     VisionOverlayService.instance.showOcrLines(lines);
     return lines;
   }
@@ -541,7 +580,14 @@ class VisionService {
           targetColor: targetColor,
           tolerance: tolerance,
         ).timeout(const Duration(seconds: 10));
-        if (hit != null) return hit;
+        if (hit != null) {
+          if (!ExclusionRegionService.instance.hasEnabled) return hit;
+          final origin = await captureOrigin();
+          if (!ExclusionRegionService.instance.containsScreenPoint(
+              origin.$1 + hit.centerX, origin.$2 + hit.centerY)) {
+            return hit;
+          }
+        }
       } catch (e) {
         debugPrint('[findColor] plugin异常: $e');
       }
@@ -550,6 +596,8 @@ class VisionService {
     if (regionW <= 0 || regionH <= 0) return null;
     final pixels = await captureScreenRect(regionX, regionY, regionW, regionH);
     if (pixels == null) return null;
+    final exclusionsOn = ExclusionRegionService.instance.hasEnabled;
+    final origin = exclusionsOn ? await captureOrigin() : (0, 0);
     final tr = (targetColor.r * 255).round();
     final tg = (targetColor.g * 255).round();
     final tb = (targetColor.b * 255).round();
@@ -560,6 +608,11 @@ class VisionService {
         final b = pixels[i];
         final g = pixels[i + 1];
         final r = pixels[i + 2];
+        if (exclusionsOn &&
+            ExclusionRegionService.instance.containsScreenPoint(
+                origin.$1 + regionX + px, origin.$2 + regionY + py)) {
+          continue;
+        }
         if ((r - tr).abs() <= tolerance &&
             (g - tg).abs() <= tolerance &&
             (b - tb).abs() <= tolerance) {
@@ -592,11 +645,15 @@ class VisionService {
     int maxResults = 8,
   }) async {
     if (regionW <= 0 || regionH <= 0) return const [];
+    final exclusionsOn = ExclusionRegionService.instance.hasEnabled;
+    final requestCount = exclusionsOn
+        ? (maxResults + 8).clamp(1, 64)
+        : maxResults;
     try {
       final result = await _channel.invokeMethod<List<dynamic>>('findColorClusters', [
         regionX, regionY, regionW, regionH,
         hueMin, hueMax, satMin, valMin,
-        minArea, maxArea, minWidth, maxWidth, maxResults,
+        minArea, maxArea, minWidth, maxWidth, requestCount,
       ]);
       if (result == null) return const [];
       final out = <ColorCluster>[];
@@ -615,7 +672,14 @@ class VisionService {
           cy: asDouble(m['cy']),
         ));
       }
-      return out;
+      if (!exclusionsOn) return out;
+      final origin = await captureOrigin();
+      final ex = ExclusionRegionService.instance;
+      final filtered = out
+          .where((c) => !ex.containsScreenPoint(
+              origin.$1 + c.cx.round(), origin.$2 + c.cy.round()))
+          .toList();
+      return filtered.take(maxResults).toList();
     } on PlatformException {
       return const [];
     }
@@ -713,11 +777,16 @@ class VisionService {
       return null;
     }
     final dump = await dumpElements(maxDepth: maxDepth, maxElements: maxElements, rootHwnd: rootHwnd);
+    final exclusionsOn = ExclusionRegionService.instance.hasEnabled;
     for (final el in dump.elements) {
       if (!el.hasBounds) continue;
-      if (el.matches(name: name, automationId: automationId, className: className, controlType: controlType)) {
-        return el;
+      if (!el.matches(name: name, automationId: automationId, className: className, controlType: controlType)) continue;
+      if (exclusionsOn &&
+          ExclusionRegionService.instance.containsScreenPoint(
+              el.x + el.width ~/ 2, el.y + el.height ~/ 2)) {
+        continue;
       }
+      return el;
     }
     return null;
   }

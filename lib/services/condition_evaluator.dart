@@ -1,6 +1,7 @@
 import 'dart:ui' show Color;
 
 import '../models/script_condition.dart';
+import 'exclusion_region_service.dart';
 import 'screen_monitor_service.dart';
 import 'vision_service.dart';
 import 'vision_template_store.dart';
@@ -45,6 +46,13 @@ class ConditionEvaluator {
         );
         return result != null;
       case ScriptCondition.colorType:
+        if (ExclusionRegionService.instance.hasEnabled) {
+          final origin = await _vision.captureOrigin();
+          if (ExclusionRegionService.instance.containsScreenPoint(
+              origin.$1 + condition.x, origin.$2 + condition.y)) {
+            return false;
+          }
+        }
         final color = await _monitor.getPixelColor(condition.x, condition.y);
         if (color == null) return false;
         return _colorDiff(color, Color(condition.color)) <= condition.tolerance;

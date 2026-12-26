@@ -975,6 +975,7 @@ class ActionExecutor {
   void stop() {
     if (_status == ExecutionStatus.idle) return;
     _setStatus(ExecutionStatus.idle);
+    _releaseAllKeys();
     _pauseCompleter?.complete();
     _pauseCompleter = null;
     final wait = _debugWait;

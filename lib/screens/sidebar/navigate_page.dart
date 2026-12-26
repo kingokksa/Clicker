@@ -12,6 +12,7 @@ import '../../services/screen_monitor_service.dart';
 import '../../services/vision_service.dart';
 import '../../widgets/debounced_double_box.dart';
 import '../../widgets/debounced_text_box.dart';
+import '../../widgets/exclusion_region_panel.dart';
 
 class NavigatePage extends StatelessWidget {
   const NavigatePage({super.key});
@@ -162,6 +163,8 @@ class NavigatePage extends StatelessWidget {
             ),
           ]),
         ),
+        const SizedBox(height: 16),
+        const ExclusionRegionCard(),
         const SizedBox(height: 16),
         Card(
           padding: const EdgeInsets.all(16),
@@ -328,6 +331,22 @@ class NavigatePage extends StatelessWidget {
               (v) => update((c) => c.stuckFrames = v.round())),
             _numberRow(context, '绕行时长', cfg.detourMs.toDouble(), 200, 2000, 18,
               (v) => update((c) => c.detourMs = v.round())),
+            Row(children: [
+              SizedBox(width: 96, child: Text('最大尝试', style: TextStyle(fontSize: 13, color: subColor))),
+              const Spacer(),
+              SizedBox(
+                width: 90,
+                child: DebouncedTextBox(
+                  value: cfg.avoidMaxRetries,
+                  min: 0,
+                  max: 20,
+                  onChanged: (v) => update((c) => c.avoidMaxRetries = v),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(cfg.avoidMaxRetries == 0 ? '不限' : '次', style: const TextStyle(fontSize: 12)),
+            ]),
+            const SizedBox(height: 4),
             _numberRow(context, '检测间隔', cfg.sigIntervalMs.toDouble(), 50, 1000, 95,
               (v) => update((c) => c.sigIntervalMs = v.round())),
             Row(children: [

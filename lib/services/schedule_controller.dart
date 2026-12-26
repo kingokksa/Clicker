@@ -41,6 +41,8 @@ class ScheduleController {
   Timer? _timer;
   bool _disposed = false;
 
+  bool get isRunning => _timer != null;
+
   void start() {
     if (_disposed) return;
     _timer?.cancel();

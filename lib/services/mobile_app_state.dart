@@ -17,6 +17,7 @@ import '../services/action_executor.dart';
 import '../services/automation_compiler.dart';
 import '../services/condition_evaluator.dart';
 import '../services/key_alias_service.dart';
+import '../services/exclusion_region_service.dart';
 import '../services/platform/platform_input.dart';
 import '../services/platform/android_input.dart';
 import '../services/schedule_controller.dart';
@@ -115,6 +116,7 @@ class MobileAppState extends ChangeNotifier {
     try {
       _storage = StorageService();
       await _storage.init();
+      await ExclusionRegionService.instance.load();
       await KeyAliasService.instance.ensureLoaded();
 
       SystemTrayService().registerExternalHandler((call) async {
@@ -383,7 +385,10 @@ class MobileAppState extends ChangeNotifier {
 
   void emergencyStop() {
     _clickService.stop();
+    _macroService.stopPlayback();
+    _macroService.cancelRecording();
     _scriptEngine.stop();
+    _triggerService.stop();
     broadcastEmergencyStop();
   }
 

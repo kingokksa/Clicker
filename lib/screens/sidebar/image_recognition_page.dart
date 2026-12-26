@@ -11,6 +11,7 @@ import '../../services/app_state.dart';
 import '../../services/trigger_service.dart';
 
 import '../../services/vision_service.dart';
+import '../../services/exclusion_region_service.dart';
 import '../../services/image_import_service.dart';
 import '../../services/vision_plugin.dart';
 import '../../services/vision_plugin_manager.dart';
@@ -18,6 +19,7 @@ import '../../services/app_paths.dart';
 import '../../widgets/background_window_selector.dart';
 import '../../widgets/coord_picker.dart';
 import '../../widgets/debounced_text_box.dart';
+import '../../widgets/exclusion_region_panel.dart';
 import '../../widgets/click_settings_panel.dart';
 import '../../models/click_settings.dart';
 import '../../services/screen_overlay_service.dart';
@@ -450,6 +452,15 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
           const SizedBox(width: 10),
           const Text('图像识别', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const Spacer(),
+          Button(
+            onPressed: () => showExclusionRegionDialog(context),
+            child: const Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(FluentIcons.blocked, size: 13),
+              SizedBox(width: 6),
+              Text('排除区域'),
+            ]),
+          ),
+          const SizedBox(width: 12),
           Text('识别遮罩', style: TextStyle(fontSize: 13, color: FluentTheme.of(context).resources.textFillColorSecondary)),
           const SizedBox(width: 8),
           ToggleSwitch(
@@ -2154,9 +2165,15 @@ class _ImageTestTabState extends State<_ImageTestTab> {
           return;
         }
         final sw = Stopwatch()..start();
-        final hits = await detector.detectObjects(
+        var hits = await detector.detectObjects(
           regionX: x, regionY: y, regionW: w, regionH: h, confidence: _confidence,
         );
+        if (ExclusionRegionService.instance.hasEnabled) {
+          final origin = await _vision.captureOrigin();
+          hits = hits.where((m) => !ExclusionRegionService.instance.containsScreenPoint(
+              origin.$1 + x + m.x + m.width ~/ 2,
+              origin.$2 + y + m.y + m.height ~/ 2)).toList();
+        }
         sw.stop();
         if (!mounted) return;
         setState(() {

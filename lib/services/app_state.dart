@@ -24,6 +24,7 @@ import 'api/api_server.dart';
 import '../services/vision_service.dart';
 import '../services/vision_overlay_service.dart';
 import '../services/local_storage.dart';
+import '../services/exclusion_region_service.dart';
 import 'plugin/plugin_api.dart';
 import 'plugin/plugin_host.dart';
 import 'plugin/plugin_manager.dart';
@@ -168,6 +169,7 @@ class AppState extends ChangeNotifier {
     try {
       _storage = StorageService();
       await _storage.init();
+      await ExclusionRegionService.instance.load();
       await KeyAliasService.instance.ensureLoaded();
 
       if (Platform.isWindows) {
@@ -226,10 +228,7 @@ class AppState extends ChangeNotifier {
       _actionExecutor.evaluateCondition = _conditionEvaluator.evaluate;
       _actionExecutor.doStartClicker = () async => _clickService.start();
       _actionExecutor.doStopClicker = () async => _clickService.stop();
-      _actionExecutor.doStopAll = () async {
-        _clickService.stop();
-        _scriptEngine.stop();
-      };
+      _actionExecutor.doStopAll = () async => emergencyStop();
       _actionExecutor.resolveMacro = _resolveAutomationProgram;
       _actionExecutor.resolveScript = _resolveAutomationProgram;
 
@@ -323,13 +322,7 @@ class AppState extends ChangeNotifier {
           notifyListeners();
         }
       };
-      _hotkeyService.onEmergencyStop = () {
-        _clickService.stop();
-        _scriptEngine.stop();
-        _macroService.cancelRecording();
-        broadcastEmergencyStop();
-        notifyListeners();
-      };
+      _hotkeyService.onEmergencyStop = emergencyStop;
       _hotkeyService.onPlayMacro = () {
         if (!_pluginEnabled('automation')) return;
         if (_automations.isNotEmpty && !_scriptEngine.isRunning) {
@@ -503,6 +496,32 @@ class AppState extends ChangeNotifier {
   }
 
   void stopClicker() => _clickService.stop();
+
+  void emergencyStop() {
+    _clickService.stop();
+    _macroService.stopPlayback();
+    _macroService.cancelRecording();
+    _scriptEngine.stop();
+    _triggerService.stop();
+    unawaited(_triggerService.clearHotkeys());
+    _schedules.stop();
+    _hotkeyService.cancelHoldTrigger();
+    _registerHoldTriggerKeys();
+    broadcastEmergencyStop();
+    notifyListeners();
+  }
+
+  bool get schedulesRunning => _schedules.isRunning;
+
+  void setSchedulesRunning(bool running) {
+    if (running) {
+      if (!_pluginEnabled('schedule')) return;
+      _schedules.start();
+    } else {
+      _schedules.stop();
+    }
+    notifyListeners();
+  }
 
 
   Future<void> setWindowAutoDetectEnabled(bool enabled) async {

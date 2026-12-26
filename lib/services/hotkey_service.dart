@@ -152,6 +152,12 @@ class HotkeyService {
     });
   }
 
+  void cancelHoldTrigger() {
+    _holdTriggerActive = false;
+    _holdTriggerPollTimer?.cancel();
+    _holdTriggerPollTimer = null;
+  }
+
   void stop() {
     _subscription?.cancel();
     _subscription = null;

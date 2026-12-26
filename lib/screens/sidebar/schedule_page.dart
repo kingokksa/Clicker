@@ -22,6 +22,17 @@ class SchedulePage extends StatelessWidget {
           Icon(FluentIcons.clock, size: 20, color: state.accentColor),
           const SizedBox(width: 10),
           const Text('定时任务', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          const Spacer(),
+          Text(state.schedulesRunning ? '运行中' : '已停止', style: TextStyle(fontSize: 12, color: subColor)),
+          const SizedBox(width: 8),
+          Button(
+            onPressed: () => state.setSchedulesRunning(!state.schedulesRunning),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(state.schedulesRunning ? FluentIcons.stop : FluentIcons.play, size: 13),
+              const SizedBox(width: 6),
+              Text(state.schedulesRunning ? '停止' : '启动'),
+            ]),
+          ),
         ]),
         const SizedBox(height: 16),
         Row(children: [

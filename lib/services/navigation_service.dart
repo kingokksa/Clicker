@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'plugin/plugin_api.dart';
+import 'exclusion_region_service.dart';
 import 'image_import_service.dart';
 import 'local_storage.dart';
 import 'vision_service.dart';
@@ -53,6 +54,7 @@ class NavigationConfig {
   double stuckThreshold;
   int stuckFrames;
   int detourMs;
+  int avoidMaxRetries;
   double pidKi;
   double pidKd;
   String detourJumpKey;
@@ -104,6 +106,7 @@ class NavigationConfig {
     this.stuckThreshold = 6,
     this.stuckFrames = 5,
     this.detourMs = 600,
+    this.avoidMaxRetries = 4,
     this.pidKi = 0,
     this.pidKd = 0,
     this.detourJumpKey = '',
@@ -156,6 +159,7 @@ class NavigationConfig {
         'stuckThreshold': stuckThreshold,
         'stuckFrames': stuckFrames,
         'detourMs': detourMs,
+        'avoidMaxRetries': avoidMaxRetries,
         'pidKi': pidKi,
         'pidKd': pidKd,
         'detourJumpKey': detourJumpKey,
@@ -212,6 +216,7 @@ class NavigationConfig {
       stuckThreshold: num0(json['stuckThreshold'], base.stuckThreshold),
       stuckFrames: int0(json['stuckFrames'], base.stuckFrames),
       detourMs: int0(json['detourMs'], base.detourMs),
+      avoidMaxRetries: int0(json['avoidMaxRetries'], base.avoidMaxRetries),
       pidKi: num0(json['pidKi'], base.pidKi),
       pidKd: num0(json['pidKd'], base.pidKd),
       detourJumpKey: json['detourJumpKey'] as String? ?? base.detourJumpKey,
@@ -257,6 +262,8 @@ class NavigationService {
   Uint8List? _lastSig;
   DateTime? _lastSigAt;
   int _stuckCount = 0;
+  int _progressFrames = 0;
+  double _lastTargetDx = 0;
   DateTime? _detourUntil;
   String _detourKey = 'a';
   int _detourTries = 0;
@@ -387,6 +394,8 @@ class NavigationService {
     _lastSig = null;
     _lastSigAt = null;
     _stuckCount = 0;
+    _progressFrames = 0;
+    _lastTargetDx = 0;
     _detourUntil = null;
     _detourTries = 0;
     _detourBackDown = false;
@@ -416,6 +425,7 @@ class NavigationService {
       await _input.keyUp(config.detourBackKey);
     }
     _stuckCount = 0;
+    _progressFrames = 0;
     _lastSig = null;
     _guardUntil = DateTime.now().add(const Duration(milliseconds: 700));
     _setStatus(NavigationStatus.idle, '已停止');
@@ -458,6 +468,7 @@ class NavigationService {
   Future<void> _step() async {
     _maybeCheckArrive();
     await _maybeDetour();
+    if (!isRunning) return;
 
     final regionLeft = (_viewW * config.regionLeftRatio).round();
     final regionTop = (_viewH * config.regionTopRatio).round();
@@ -516,6 +527,7 @@ class NavigationService {
     _resetSearch();
 
     final dx = targetCx - centerX;
+    _lastTargetDx = dx;
     var turn = 0.0;
     if (dx.abs() > _viewW * config.deadzoneRatio) {
       final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -542,24 +554,41 @@ class NavigationService {
     final overshoot = _bestDistance != null &&
         _lastDistance != null &&
         _lastDistance! > _bestDistance! + 1.5;
-    if (dx.abs() < _viewW * config.forwardRatio && !overshoot) {
+    if (_detourUntil == null &&
+        dx.abs() < _viewW * config.forwardRatio &&
+        !overshoot) {
       await _ensureForward();
-      _setStatus(NavigationStatus.following,
-          _detourUntil != null ? '绕行障碍' : '跟随中');
+      _setStatus(NavigationStatus.following, '跟随中');
     } else {
       await _releaseForward();
-      _setStatus(NavigationStatus.searching, overshoot ? '已越过目标' : '转向目标');
+      _setStatus(NavigationStatus.searching,
+          _detourUntil != null ? '绕行障碍' : (overshoot ? '已越过目标' : '转向目标'));
     }
   }
 
   Future<void> _maybeDetour() async {
-    if (!config.avoidEnabled) return;
+    if (!config.avoidEnabled) {
+      if (_detourUntil != null) {
+        _detourUntil = null;
+        await _input.keyUp(_detourKey);
+        if (_detourBackDown) {
+          _detourBackDown = false;
+          await _input.keyUp(config.detourBackKey);
+        }
+      }
+      _stuckCount = 0;
+      _lastSig = null;
+      return;
+    }
     final now = DateTime.now();
     final until = _detourUntil;
     if (until != null) {
       if (now.isBefore(until)) return;
       _detourUntil = null;
       _stuckCount = 0;
+      _progressFrames = 0;
+      _lastSig = null;
+      _lastSigAt = null;
       await _input.keyUp(_detourKey);
       if (_detourBackDown) {
         _detourBackDown = false;
@@ -570,6 +599,7 @@ class NavigationService {
     if (!_forwardDown) {
       _lastSig = null;
       _stuckCount = 0;
+      _progressFrames = 0;
       return;
     }
     final lastAt = _lastSigAt;
@@ -578,11 +608,15 @@ class NavigationService {
       return;
     }
     _lastSigAt = now;
+    final x = _originX + (_viewW * 0.30).round();
+    final y = _originY + (_viewH * 0.45).round();
+    final w = (_viewW * 0.40).round().clamp(20, 1200).toInt();
+    final h = (_viewH * 0.35).round().clamp(20, 900).toInt();
     final sig = await _vision.frameSignature(
-      x: _originX + (_viewW * 0.30).round(),
-      y: _originY + (_viewH * 0.45).round(),
-      w: (_viewW * 0.40).round().clamp(20, 1200).toInt(),
-      h: (_viewH * 0.35).round().clamp(20, 900).toInt(),
+      x: x,
+      y: y,
+      w: w,
+      h: h,
       cols: 16,
       rows: 12,
     );
@@ -590,21 +624,61 @@ class NavigationService {
     final prev = _lastSig;
     _lastSig = sig;
     if (prev == null || prev.length != sig.length) return;
-    var sum = 0;
-    for (var i = 0; i < sig.length; i++) {
-      sum += (sig[i] - prev[i]).abs();
+    final ex = ExclusionRegionService.instance;
+    var originX = 0;
+    var originY = 0;
+    if (ex.hasEnabled) {
+      final origin = await _vision.captureOrigin();
+      originX = origin.$1;
+      originY = origin.$2;
     }
-    final diff = sum / sig.length;
+    var sum = 0;
+    var count = 0;
+    for (var r = 0; r < 12; r++) {
+      for (var c = 0; c < 16; c++) {
+        final i = r * 16 + c;
+        if (i >= sig.length || i >= prev.length) continue;
+        if (ex.hasEnabled) {
+          final sx = originX + x + ((c + 0.5) * w / 16).round();
+          final sy = originY + y + ((r + 0.5) * h / 12).round();
+          if (ex.containsScreenPoint(sx, sy)) continue;
+        }
+        sum += (sig[i] - prev[i]).abs();
+        count++;
+      }
+    }
+    if (count == 0) return;
+    final diff = sum / count;
     if (diff >= config.stuckThreshold) {
       _stuckCount = 0;
+      _progressFrames++;
+      if (_progressFrames >= 2) _detourTries = 0;
       return;
     }
+    _progressFrames = 0;
     _stuckCount++;
     if (_stuckCount < config.stuckFrames) return;
-    _detourKey = _detourTries.isEven ? 'a' : 'd';
+    if (config.avoidMaxRetries > 0 && _detourTries >= config.avoidMaxRetries) {
+      _stuckCount = 0;
+      await _releaseForward();
+      await stop();
+      _setStatus(NavigationStatus.idle, '避障失败');
+      return;
+    }
+    final attempt = _detourTries;
+    final preferLeft = _lastTargetDx < 0;
+    final preferRight = _lastTargetDx > 0;
+    final first = preferLeft ? 'a' : (preferRight ? 'd' : 'a');
+    _detourKey = attempt.isEven ? first : (first == 'a' ? 'd' : 'a');
     _detourTries++;
-    _detourUntil = now.add(Duration(milliseconds: config.detourMs));
+    final factor = 1.0 + (attempt ~/ 2) * 0.5;
+    final durationMs = (config.detourMs * factor).round().clamp(200, 3000);
+    _detourUntil = now.add(Duration(milliseconds: durationMs));
     _stuckCount = 0;
+    _progressFrames = 0;
+    _lastSig = null;
+    _lastSigAt = null;
+    await _releaseForward();
     await _input.keyDown(_detourKey);
     if (config.detourJumpKey.isNotEmpty) {
       await _input.keyDown(config.detourJumpKey);
@@ -622,12 +696,19 @@ class NavigationService {
       _detourUntil = null;
       await _input.keyUp(_detourKey);
     }
+    if (_detourBackDown) {
+      _detourBackDown = false;
+      await _input.keyUp(config.detourBackKey);
+    }
+    _detourTries = 0;
+    _progressFrames = 0;
     final onMinimap = _minimapEnabled ? await _findMinimapTarget() : null;
     if (onMinimap != null) {
       _lostFrames = 0;
       _resetSearch();
       final centerX = config.minimapX + config.minimapW / 2;
       final dx = onMinimap.cx - centerX;
+      _lastTargetDx = dx;
       if (dx.abs() > config.minimapW * config.deadzoneRatio) {
         final turn =
             (dx * config.minimapGain).clamp(-config.maxTurn, config.maxTurn);
