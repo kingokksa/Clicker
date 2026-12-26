@@ -2,6 +2,8 @@ import 'package:fluent_ui/fluent_ui.dart';
 
 import '../models/script_condition.dart';
 import '../models/script_model.dart';
+import '../services/vision_service.dart';
+import 'coord_picker.dart';
 
 class _Node {
   static int _nextId = 0;
@@ -621,32 +623,31 @@ class _ScriptBlockEditorState extends State<ScriptBlockEditor> {
     switch (node.action) {
       case 'click':
         return _wrap([
-          _num(node, 'x', 'X'),
-          _num(node, 'y', 'Y'),
+          _pointPicker(node, 'x', 'y', '选取位置'),
           _button(node),
           _num(node, 'holdMs', '按住ms'),
           _check(node, 'doubleClick', '双击'),
         ]);
       case 'mousedown':
       case 'mouseup':
-        return _wrap([_num(node, 'x', 'X'), _num(node, 'y', 'Y'), _button(node)]);
+        return _wrap([
+          _pointPicker(node, 'x', 'y', '选取位置'),
+          _button(node),
+        ]);
       case 'move':
-        return _wrap([_num(node, 'x', 'X'), _num(node, 'y', 'Y')]);
+        return _wrap([_pointPicker(node, 'x', 'y', '选取位置')]);
       case 'moveby':
         return _wrap([_num(node, 'dx', 'dX'), _num(node, 'dy', 'dY')]);
       case 'drag':
       case 'swipe':
         return _wrap([
-          _num(node, 'x', 'X'),
-          _num(node, 'y', 'Y'),
-          _num(node, 'endX', 'X2'),
-          _num(node, 'endY', 'Y2'),
+          _pointPicker(node, 'x', 'y', '选取起点'),
+          _pointPicker(node, 'endX', 'endY', '选取终点'),
           _num(node, 'durationMs', '时长ms'),
         ]);
       case 'longpress':
         return _wrap([
-          _num(node, 'x', 'X'),
-          _num(node, 'y', 'Y'),
+          _pointPicker(node, 'x', 'y', '选取位置'),
           _num(node, 'durationMs', '时长ms'),
         ]);
       case 'scroll':
@@ -753,6 +754,25 @@ class _ScriptBlockEditorState extends State<ScriptBlockEditor> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: children,
       );
+
+  Widget _pointPicker(_Node node, String xKey, String yKey, String placeholder) {
+    final x = (node.params[xKey] as num?)?.toInt();
+    final y = (node.params[yKey] as num?)?.toInt();
+    return CoordPickerButton(
+      x: x,
+      y: y,
+      pickPoint: () => VisionService.instance.pickCapturePoint(),
+      onPoint: (p) {
+        setState(() {
+          node.params[xKey] = p.$1;
+          node.params[yKey] = p.$2;
+        });
+        _emit();
+      },
+      placeholder: placeholder,
+      dense: true,
+    );
+  }
 
   Widget _num(_Node node, String key, String hint) {
     return SizedBox(
@@ -986,10 +1006,14 @@ class _ScriptBlockEditorState extends State<ScriptBlockEditor> {
         ];
       case ScriptCondition.colorType:
         return [
-          _conditionNumber(id('x'), condition.x.toDouble(), 'X', 64,
-              (value) => update(condition.copyWith(x: value.round()))),
-          _conditionNumber(id('y'), condition.y.toDouble(), 'Y', 64,
-              (value) => update(condition.copyWith(y: value.round()))),
+          CoordPickerButton(
+            x: condition.x,
+            y: condition.y,
+            pickPoint: () => VisionService.instance.pickCapturePoint(),
+            onPoint: (p) => update(condition.copyWith(x: p.$1, y: p.$2)),
+            placeholder: '选取位置',
+            dense: true,
+          ),
           _conditionText(
             id('color'),
             ScriptCondition.formatColor(condition.color),
@@ -1010,14 +1034,25 @@ class _ScriptBlockEditorState extends State<ScriptBlockEditor> {
         ];
       case ScriptCondition.ocr:
         return [
-          _conditionNumber(id('x'), condition.x.toDouble(), 'X', 64,
-              (value) => update(condition.copyWith(x: value.round()))),
-          _conditionNumber(id('y'), condition.y.toDouble(), 'Y', 64,
-              (value) => update(condition.copyWith(y: value.round()))),
-          _conditionNumber(id('w'), condition.w.toDouble(), '宽', 64,
-              (value) => update(condition.copyWith(w: value.round()))),
-          _conditionNumber(id('h'), condition.h.toDouble(), '高', 64,
-              (value) => update(condition.copyWith(h: value.round()))),
+          CoordPickerButton(
+            region: true,
+            x: condition.x,
+            y: condition.y,
+            w: condition.w,
+            h: condition.h,
+            pickArea: () => VisionService.instance.pickCaptureArea(),
+            onArea: (sel) {
+              final (sx, sy, sx2, sy2) = sel;
+              update(condition.copyWith(
+                x: sx < sx2 ? sx : sx2,
+                y: sy < sy2 ? sy : sy2,
+                w: (sx2 - sx).abs(),
+                h: (sy2 - sy).abs(),
+              ));
+            },
+            placeholder: '框选区域',
+            dense: true,
+          ),
           _conditionText(id('target'), condition.target, '文本', 160,
               (value) => update(condition.copyWith(target: value))),
         ];

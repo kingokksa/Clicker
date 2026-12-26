@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../services/mobile_app_state.dart';
 import '../../services/trigger_service.dart';
+import '../../services/vision_service.dart';
 
 class MobileTriggerPage extends StatelessWidget {
   const MobileTriggerPage({super.key});
@@ -12,7 +13,9 @@ class MobileTriggerPage extends StatelessWidget {
     final state = context.watch<MobileAppState>();
     final svc = state.triggerService;
     final accent = state.accentColor;
-    return Scaffold(
+    return ListenableBuilder(
+      listenable: svc,
+      builder: (context, _) => Scaffold(
       appBar: AppBar(
         title: const Text('触发器'),
         centerTitle: true,
@@ -61,6 +64,7 @@ class MobileTriggerPage extends StatelessWidget {
                   ),
               ],
             ),
+    ),
     );
   }
 
@@ -111,6 +115,7 @@ class _MobileRuleDialogState extends State<_MobileRuleDialog> {
   late final TextEditingController _name;
   final Map<String, TextEditingController> _fields = {};
   final List<Map<String, dynamic>> _conditions = [];
+  int? _tx, _ty, _tw, _th, _ax, _ay;
   String _logic = 'and';
 
   @override
@@ -122,23 +127,23 @@ class _MobileRuleDialogState extends State<_MobileRuleDialog> {
     _name = TextEditingController(text: rule?.name ?? '');
     final trigger = rule?.trigger ?? const <String, dynamic>{};
     final action = rule?.action ?? const <String, dynamic>{};
+    _tx = rule == null ? null : (trigger['x'] as num?)?.toInt();
+    _ty = rule == null ? null : (trigger['y'] as num?)?.toInt();
+    _tw = rule == null ? null : (trigger['w'] as num?)?.toInt();
+    _th = rule == null ? null : (trigger['h'] as num?)?.toInt();
+    _ax = rule == null ? null : (action['x'] as num?)?.toInt();
+    _ay = rule == null ? null : (action['y'] as num?)?.toInt();
     final defaults = <String, String>{
       'seconds': '${trigger['seconds'] ?? 5}',
       't_name': '${trigger['name'] ?? ''}',
       'threshold': '${trigger['threshold'] ?? 0.8}',
-      'x': '${trigger['x'] ?? 0}',
-      'y': '${trigger['y'] ?? 0}',
       'hex': '${trigger['hex'] ?? '#FF0000'}',
       'tolerance': '${trigger['tolerance'] ?? 40}',
       'target': '${trigger['target'] ?? ''}',
-      'w': '${trigger['w'] ?? 0}',
-      'h': '${trigger['h'] ?? 0}',
       'title': '${trigger['title'] ?? ''}',
       'path': '${trigger['path'] ?? ''}',
       'hotkey': '${trigger['hotkey'] ?? ''}',
       'a_name': '${action['name'] ?? ''}',
-      'a_x': '${action['x'] ?? 0}',
-      'a_y': '${action['y'] ?? 0}',
       'key': '${action['key'] ?? ''}',
       'url': '${action['url'] ?? ''}',
       'method': '${action['method'] ?? 'GET'}',
@@ -183,16 +188,16 @@ class _MobileRuleDialogState extends State<_MobileRuleDialog> {
         break;
       case 'color':
         trigger['hex'] = _text('hex');
-        trigger['x'] = _int('x');
-        trigger['y'] = _int('y');
+        trigger['x'] = _tx ?? 0;
+        trigger['y'] = _ty ?? 0;
         trigger['tolerance'] = _int('tolerance');
         break;
       case 'ocr':
         trigger['target'] = _text('target');
-        trigger['x'] = _int('x');
-        trigger['y'] = _int('y');
-        trigger['w'] = _int('w');
-        trigger['h'] = _int('h');
+        trigger['x'] = _tx ?? 0;
+        trigger['y'] = _ty ?? 0;
+        trigger['w'] = _tw ?? 0;
+        trigger['h'] = _th ?? 0;
         break;
       case 'window':
         trigger['title'] = _text('title');
@@ -210,8 +215,8 @@ class _MobileRuleDialogState extends State<_MobileRuleDialog> {
         action['name'] = _text('a_name');
         break;
       case 'click':
-        action['x'] = _int('a_x');
-        action['y'] = _int('a_y');
+        action['x'] = _ax ?? 0;
+        action['y'] = _ay ?? 0;
         break;
       case 'key':
         action['key'] = _text('key');
@@ -329,6 +334,36 @@ class _MobileRuleDialogState extends State<_MobileRuleDialog> {
         ),
       );
 
+  Widget _pointPicker(String label, int? x, int? y, ValueChanged<(int, int)> onPicked) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          SizedBox(width: 64, child: Text(label, style: const TextStyle(fontSize: 13))),
+          Expanded(child: Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
+            onPressed: () async {
+              final p = await VisionService.instance.pickCapturePoint();
+              if (p != null) onPicked(p);
+            },
+            icon: const Icon(Icons.my_location, size: 16),
+            label: Text(x != null && y != null ? '$x, $y' : '点击选取位置'),
+          ))),
+        ]),
+      );
+
+  Widget _areaPicker(String label, int? x, int? y, int? w, int? h, ValueChanged<(int, int, int, int)> onPicked) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          SizedBox(width: 64, child: Text(label, style: const TextStyle(fontSize: 13))),
+          Expanded(child: Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
+            onPressed: () async {
+              final sel = await VisionService.instance.pickCaptureArea();
+              if (sel != null) onPicked(sel);
+            },
+            icon: const Icon(Icons.crop_free, size: 16),
+            label: Text(w != null && h != null && w > 0 && h > 0 ? '${x ?? 0}, ${y ?? 0}  $w×$h' : '框选区域'),
+          ))),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
@@ -362,16 +397,21 @@ class _MobileRuleDialogState extends State<_MobileRuleDialog> {
             ],
             if (_triggerType == 'color') ...[
               _field('颜色', 'hex'),
-              _field('X', 'x'),
-              _field('Y', 'y'),
+              _pointPicker('位置', _tx, _ty, (p) => setState(() {
+                _tx = p.$1;
+                _ty = p.$2;
+              })),
               _field('容差', 'tolerance'),
             ],
             if (_triggerType == 'ocr') ...[
               _field('文字', 'target'),
-              _field('X', 'x'),
-              _field('Y', 'y'),
-              _field('宽', 'w'),
-              _field('高', 'h'),
+              _areaPicker('区域', _tx, _ty, _tw, _th, (sel) => setState(() {
+                final (sx, sy, sx2, sy2) = sel;
+                _tx = sx < sx2 ? sx : sx2;
+                _ty = sy < sy2 ? sy : sy2;
+                _tw = (sx2 - sx).abs();
+                _th = (sy2 - sy).abs();
+              })),
             ],
             if (_triggerType == 'window') _field('标题包含', 'title'),
             if (_triggerType == 'file') _field('文件路径', 'path'),
@@ -391,8 +431,10 @@ class _MobileRuleDialogState extends State<_MobileRuleDialog> {
             const SizedBox(height: 8),
             if (_actionType == 'run_automation') _field('自动化名', 'a_name'),
             if (_actionType == 'click') ...[
-              _field('X', 'a_x'),
-              _field('Y', 'a_y'),
+              _pointPicker('位置', _ax, _ay, (p) => setState(() {
+                _ax = p.$1;
+                _ay = p.$2;
+              })),
             ],
             if (_actionType == 'key') _field('按键', 'key'),
             if (_actionType == 'http') ...[
@@ -424,15 +466,12 @@ class _MobileConditionDialog extends StatefulWidget {
 class _MobileConditionDialogState extends State<_MobileConditionDialog> {
   String _type = 'image';
   bool _negate = false;
+  int? _x, _y, _w, _h;
   final Map<String, TextEditingController> _fields = {
     'name': TextEditingController(),
     'hex': TextEditingController(text: '#FF0000'),
-    'x': TextEditingController(text: '0'),
-    'y': TextEditingController(text: '0'),
     'tolerance': TextEditingController(text: '40'),
     'target': TextEditingController(),
-    'w': TextEditingController(text: '0'),
-    'h': TextEditingController(text: '0'),
     'title': TextEditingController(),
     'path': TextEditingController(),
   };
@@ -457,16 +496,16 @@ class _MobileConditionDialogState extends State<_MobileConditionDialog> {
         break;
       case 'color':
         out['hex'] = _text('hex');
-        out['x'] = _int('x');
-        out['y'] = _int('y');
+        out['x'] = _x ?? 0;
+        out['y'] = _y ?? 0;
         out['tolerance'] = _int('tolerance');
         break;
       case 'ocr':
         out['target'] = _text('target');
-        out['x'] = _int('x');
-        out['y'] = _int('y');
-        out['w'] = _int('w');
-        out['h'] = _int('h');
+        out['x'] = _x ?? 0;
+        out['y'] = _y ?? 0;
+        out['w'] = _w ?? 0;
+        out['h'] = _h ?? 0;
         break;
       case 'window':
         out['title'] = _text('title');
@@ -484,6 +523,36 @@ class _MobileConditionDialogState extends State<_MobileConditionDialog> {
           controller: _fields[key],
           decoration: InputDecoration(labelText: label, isDense: true),
         ),
+      );
+
+  Widget _pointPicker(String label, int? x, int? y, ValueChanged<(int, int)> onPicked) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          SizedBox(width: 64, child: Text(label, style: const TextStyle(fontSize: 13))),
+          Expanded(child: Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
+            onPressed: () async {
+              final p = await VisionService.instance.pickCapturePoint();
+              if (p != null) onPicked(p);
+            },
+            icon: const Icon(Icons.my_location, size: 16),
+            label: Text(x != null && y != null ? '$x, $y' : '点击选取位置'),
+          ))),
+        ]),
+      );
+
+  Widget _areaPicker(String label, int? x, int? y, int? w, int? h, ValueChanged<(int, int, int, int)> onPicked) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          SizedBox(width: 64, child: Text(label, style: const TextStyle(fontSize: 13))),
+          Expanded(child: Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
+            onPressed: () async {
+              final sel = await VisionService.instance.pickCaptureArea();
+              if (sel != null) onPicked(sel);
+            },
+            icon: const Icon(Icons.crop_free, size: 16),
+            label: Text(w != null && h != null && w > 0 && h > 0 ? '${x ?? 0}, ${y ?? 0}  $w×$h' : '框选区域'),
+          ))),
+        ]),
       );
 
   @override
@@ -517,16 +586,21 @@ class _MobileConditionDialogState extends State<_MobileConditionDialog> {
             if (_type == 'image') _field('模板名', 'name'),
             if (_type == 'color') ...[
               _field('颜色', 'hex'),
-              _field('X', 'x'),
-              _field('Y', 'y'),
+              _pointPicker('位置', _x, _y, (p) => setState(() {
+                _x = p.$1;
+                _y = p.$2;
+              })),
               _field('容差', 'tolerance'),
             ],
             if (_type == 'ocr') ...[
               _field('文字', 'target'),
-              _field('X', 'x'),
-              _field('Y', 'y'),
-              _field('宽', 'w'),
-              _field('高', 'h'),
+              _areaPicker('区域', _x, _y, _w, _h, (sel) => setState(() {
+                final (sx, sy, sx2, sy2) = sel;
+                _x = sx < sx2 ? sx : sx2;
+                _y = sy < sy2 ? sy : sy2;
+                _w = (sx2 - sx).abs();
+                _h = (sy2 - sy).abs();
+              })),
             ],
             if (_type == 'window') _field('标题', 'title'),
             if (_type == 'file') _field('路径', 'path'),

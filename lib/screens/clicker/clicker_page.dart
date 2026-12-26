@@ -9,6 +9,7 @@ import '../../services/screen_overlay_service.dart';
 import '../../models/clicker_config.dart';
 import '../../models/click_settings.dart';
 import '../../widgets/click_settings_panel.dart';
+import '../../widgets/coord_picker.dart';
 import '../../models/key_alias.dart';
 import '../../services/key_alias_service.dart';
 
@@ -554,65 +555,34 @@ class _ClickerPageState extends State<ClickerPage> {
 
   Widget _buildMouseDragPathSelector(BuildContext context, ClickerConfig config, AppState state, FluentThemeData theme) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _buildCoordRow('起点', config.dragStartX, config.dragStartY, (x, y) =>
-        state.setClickerConfig(config.copyWith(dragStartX: x, dragStartY: y))),
+      _buildCoordRow('起点', config.dragStartX, config.dragStartY,
+        (p) => state.setClickerConfig(config.copyWith(dragStartX: p.$1, dragStartY: p.$2))),
       const SizedBox(height: 8),
-      _buildCoordRow('终点', config.dragEndX, config.dragEndY, (x, y) =>
-        state.setClickerConfig(config.copyWith(dragEndX: x, dragEndY: y))),
-      const SizedBox(height: 8),
-      Row(children: [
-        Button(onPressed: () async {
-          final result = await ScreenOverlayService.instance.startPick();
-          if (result != null) state.setClickerConfig(config.copyWith(dragStartX: result.$1, dragStartY: result.$2));
-        }, child: const Text('选取起点')),
-        const SizedBox(width: 8),
-        Button(onPressed: () async {
-          final result = await ScreenOverlayService.instance.startPick();
-          if (result != null) state.setClickerConfig(config.copyWith(dragEndX: result.$1, dragEndY: result.$2));
-        }, child: const Text('选取终点')),
-      ]),
+      _buildCoordRow('终点', config.dragEndX, config.dragEndY,
+        (p) => state.setClickerConfig(config.copyWith(dragEndX: p.$1, dragEndY: p.$2))),
     ]);
   }
 
   Widget _buildMouseSwipePathSelector(BuildContext context, ClickerConfig config, AppState state, FluentThemeData theme) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _buildCoordRow('起点', config.swipeStartX, config.swipeStartY, (x, y) =>
-        state.setClickerConfig(config.copyWith(swipeStartX: x, swipeStartY: y))),
+      _buildCoordRow('起点', config.swipeStartX, config.swipeStartY,
+        (p) => state.setClickerConfig(config.copyWith(swipeStartX: p.$1, swipeStartY: p.$2))),
       const SizedBox(height: 8),
-      _buildCoordRow('终点', config.swipeEndX, config.swipeEndY, (x, y) =>
-        state.setClickerConfig(config.copyWith(swipeEndX: x, swipeEndY: y))),
-      const SizedBox(height: 8),
-      Row(children: [
-        Button(onPressed: () async {
-          final result = await ScreenOverlayService.instance.startPick();
-          if (result != null) state.setClickerConfig(config.copyWith(swipeStartX: result.$1, swipeStartY: result.$2));
-        }, child: const Text('选取起点')),
-        const SizedBox(width: 8),
-        Button(onPressed: () async {
-          final result = await ScreenOverlayService.instance.startPick();
-          if (result != null) state.setClickerConfig(config.copyWith(swipeEndX: result.$1, swipeEndY: result.$2));
-        }, child: const Text('选取终点')),
-      ]),
+      _buildCoordRow('终点', config.swipeEndX, config.swipeEndY,
+        (p) => state.setClickerConfig(config.copyWith(swipeEndX: p.$1, swipeEndY: p.$2))),
     ]);
   }
 
-  Widget _buildCoordRow(String label, int x, int y, void Function(int, int) onChanged) {
+  Widget _buildCoordRow(String label, int x, int y, ValueChanged<(int, int)> onPicked) {
     return Row(children: [
-      Text(label, style: const TextStyle(fontSize: 13)),
-      const SizedBox(width: 8),
-      const Text('X:', style: TextStyle(fontSize: 13)),
-      const SizedBox(width: 4),
-      SizedBox(width: 70, child: TextBox(
-        controller: TextEditingController(text: x.toString()),
-        onChanged: (v) { final p = int.tryParse(v); if (p != null) onChanged(p, y); },
-      )),
-      const SizedBox(width: 8),
-      const Text('Y:', style: TextStyle(fontSize: 13)),
-      const SizedBox(width: 4),
-      SizedBox(width: 70, child: TextBox(
-        controller: TextEditingController(text: y.toString()),
-        onChanged: (v) { final p = int.tryParse(v); if (p != null) onChanged(x, p); },
-      )),
+      SizedBox(width: 44, child: Text(label, style: const TextStyle(fontSize: 13))),
+      CoordPickerButton(
+        x: x,
+        y: y,
+        pickPoint: () => ScreenOverlayService.instance.startPick(),
+        onPoint: onPicked,
+        placeholder: '选取位置',
+      ),
     ]);
   }
 
@@ -679,21 +649,15 @@ class _ClickerPageState extends State<ClickerPage> {
       if (isFixed) ...[
         const SizedBox(height: 10),
         Row(children: [
-          Expanded(child: Row(children: [
-            const Text('X:', style: TextStyle(fontSize: 13)),
-            const SizedBox(width: 6),
-            SizedBox(width: 70, child: TextBox(controller: TextEditingController(text: config.fixedX.toString()),
-              onChanged: (v) { final p = int.tryParse(v); if (p != null) state.setClickerConfig(config.copyWith(fixedX: p)); })),
-          ])),
-          const SizedBox(width: 12),
-          Expanded(child: Row(children: [
-            const Text('Y:', style: TextStyle(fontSize: 13)),
-            const SizedBox(width: 6),
-            SizedBox(width: 70, child: TextBox(controller: TextEditingController(text: config.fixedY.toString()),
-              onChanged: (v) { final p = int.tryParse(v); if (p != null) state.setClickerConfig(config.copyWith(fixedY: p)); })),
-          ])),
-          const SizedBox(width: 8),
-          Button(onPressed: () => _pickPosition(context, state), child: const Text('选取')),
+          const SizedBox(width: 44, child: Text('位置', style: TextStyle(fontSize: 13))),
+          CoordPickerButton(
+            x: config.fixedX,
+            y: config.fixedY,
+            pickPoint: () => ScreenOverlayService.instance.startPick(),
+            onPoint: (p) => state.setClickerConfig(
+                config.copyWith(fixedX: p.$1, fixedY: p.$2)),
+            placeholder: '选取位置',
+          ),
         ]),
         const SizedBox(height: 10),
         Row(children: [
@@ -710,14 +674,6 @@ class _ClickerPageState extends State<ClickerPage> {
         ]),
       ],
     ]);
-  }
-
-  Future<void> _pickPosition(BuildContext context, AppState state) async {
-    final result = await ScreenOverlayService.instance.startPick();
-    if (result != null) {
-      final (x, y) = result;
-      state.setClickerConfig(state.clickerConfig.copyWith(fixedX: x, fixedY: y));
-    }
   }
 
   Widget _buildIntervalSlider(ClickerConfig config, AppState state, FluentThemeData theme) {

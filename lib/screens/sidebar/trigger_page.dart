@@ -3,7 +3,9 @@ import 'package:provider/provider.dart';
 
 import '../../services/app_state.dart';
 import '../../services/trigger_service.dart';
+import '../../services/vision_service.dart';
 import '../../widgets/background_window_selector.dart';
+import '../../widgets/coord_picker.dart';
 
 class TriggerPage extends StatelessWidget {
   const TriggerPage({super.key});
@@ -14,7 +16,9 @@ class TriggerPage extends StatelessWidget {
     final svc = state.triggerService;
     final accent = FluentTheme.of(context).accentColor;
     final subColor = FluentTheme.of(context).resources.textFillColorSecondary;
-    return ScaffoldPage.scrollable(
+    return ListenableBuilder(
+      listenable: svc,
+      builder: (context, _) => ScaffoldPage.scrollable(
       padding: const EdgeInsets.all(20),
       children: [
         Row(children: [
@@ -88,6 +92,7 @@ class TriggerPage extends StatelessWidget {
             ]),
           ),
       ],
+    ),
     );
   }
 
@@ -138,6 +143,7 @@ class _RuleDialogState extends State<_RuleDialog> {
   late final TextEditingController _name;
   final Map<String, TextEditingController> _fields = {};
   final List<Map<String, dynamic>> _conditions = [];
+  int? _tx, _ty, _tw, _th, _ax, _ay;
   String _logic = 'and';
 
   @override
@@ -149,23 +155,23 @@ class _RuleDialogState extends State<_RuleDialog> {
     _name = TextEditingController(text: rule?.name ?? '');
     final trigger = rule?.trigger ?? const <String, dynamic>{};
     final action = rule?.action ?? const <String, dynamic>{};
+    _tx = rule == null ? null : (trigger['x'] as num?)?.toInt();
+    _ty = rule == null ? null : (trigger['y'] as num?)?.toInt();
+    _tw = rule == null ? null : (trigger['w'] as num?)?.toInt();
+    _th = rule == null ? null : (trigger['h'] as num?)?.toInt();
+    _ax = rule == null ? null : (action['x'] as num?)?.toInt();
+    _ay = rule == null ? null : (action['y'] as num?)?.toInt();
     final defaults = <String, String>{
       'seconds': '${trigger['seconds'] ?? 5}',
       't_name': '${trigger['name'] ?? ''}',
       'threshold': '${trigger['threshold'] ?? 0.8}',
-      'x': '${trigger['x'] ?? 0}',
-      'y': '${trigger['y'] ?? 0}',
       'hex': '${trigger['hex'] ?? '#FF0000'}',
       'tolerance': '${trigger['tolerance'] ?? 40}',
       'target': '${trigger['target'] ?? ''}',
-      'w': '${trigger['w'] ?? 0}',
-      'h': '${trigger['h'] ?? 0}',
       'title': '${trigger['title'] ?? ''}',
       'path': '${trigger['path'] ?? ''}',
       'hotkey': '${trigger['hotkey'] ?? ''}',
       'a_name': '${action['name'] ?? ''}',
-      'a_x': '${action['x'] ?? 0}',
-      'a_y': '${action['y'] ?? 0}',
       'key': '${action['key'] ?? ''}',
       'url': '${action['url'] ?? ''}',
       'method': '${action['method'] ?? 'GET'}',
@@ -210,16 +216,16 @@ class _RuleDialogState extends State<_RuleDialog> {
         break;
       case 'color':
         trigger['hex'] = _text('hex');
-        trigger['x'] = _int('x');
-        trigger['y'] = _int('y');
+        trigger['x'] = _tx ?? 0;
+        trigger['y'] = _ty ?? 0;
         trigger['tolerance'] = _int('tolerance');
         break;
       case 'ocr':
         trigger['target'] = _text('target');
-        trigger['x'] = _int('x');
-        trigger['y'] = _int('y');
-        trigger['w'] = _int('w');
-        trigger['h'] = _int('h');
+        trigger['x'] = _tx ?? 0;
+        trigger['y'] = _ty ?? 0;
+        trigger['w'] = _tw ?? 0;
+        trigger['h'] = _th ?? 0;
         break;
       case 'window':
         trigger['title'] = _text('title');
@@ -237,8 +243,8 @@ class _RuleDialogState extends State<_RuleDialog> {
         action['name'] = _text('a_name');
         break;
       case 'click':
-        action['x'] = _int('a_x');
-        action['y'] = _int('a_y');
+        action['x'] = _ax ?? 0;
+        action['y'] = _ay ?? 0;
         break;
       case 'key':
         action['key'] = _text('key');
@@ -277,6 +283,37 @@ class _RuleDialogState extends State<_RuleDialog> {
               controller: _fields[key],
               placeholder: hint ?? '',
             ),
+          ),
+        ]),
+      );
+
+  Widget _pointField(String label, int? x, int? y, ValueChanged<(int, int)> onPicked) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          SizedBox(width: 90, child: Text(label, style: const TextStyle(fontSize: 13))),
+          CoordPickerButton(
+            x: x,
+            y: y,
+            pickPoint: () => VisionService.instance.pickCapturePoint(),
+            onPoint: onPicked,
+            placeholder: '点击选取位置',
+          ),
+        ]),
+      );
+
+  Widget _areaField(String label, int? x, int? y, int? w, int? h, ValueChanged<(int, int, int, int)> onPicked) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          SizedBox(width: 90, child: Text(label, style: const TextStyle(fontSize: 13))),
+          CoordPickerButton(
+            region: true,
+            x: x,
+            y: y,
+            w: w,
+            h: h,
+            pickArea: () => VisionService.instance.pickCaptureArea(),
+            onArea: onPicked,
+            placeholder: '框选区域',
           ),
         ]),
       );
@@ -323,16 +360,21 @@ class _RuleDialogState extends State<_RuleDialog> {
               ],
               if (_triggerType == 'color') ...[
                 _field('颜色', 'hex', hint: '#FF0000'),
-                _field('X', 'x'),
-                _field('Y', 'y'),
+                _pointField('位置', _tx, _ty, (p) => setState(() {
+                  _tx = p.$1;
+                  _ty = p.$2;
+                })),
                 _field('容差', 'tolerance'),
               ],
               if (_triggerType == 'ocr') ...[
                 _field('文字', 'target'),
-                _field('X', 'x'),
-                _field('Y', 'y'),
-                _field('宽', 'w'),
-                _field('高', 'h'),
+                _areaField('区域', _tx, _ty, _tw, _th, (sel) => setState(() {
+                  final (sx, sy, sx2, sy2) = sel;
+                  _tx = sx < sx2 ? sx : sx2;
+                  _ty = sy < sy2 ? sy : sy2;
+                  _tw = (sx2 - sx).abs();
+                  _th = (sy2 - sy).abs();
+                })),
               ],
               if (_triggerType == 'window') _field('标题包含', 'title'),
               if (_triggerType == 'file') _field('文件路径', 'path'),
@@ -356,8 +398,10 @@ class _RuleDialogState extends State<_RuleDialog> {
               const SizedBox(height: 8),
               if (_actionType == 'run_automation') _field('自动化名', 'a_name'),
               if (_actionType == 'click') ...[
-                _field('X', 'a_x'),
-                _field('Y', 'a_y'),
+                _pointField('位置', _ax, _ay, (p) => setState(() {
+                  _ax = p.$1;
+                  _ay = p.$2;
+                })),
               ],
               if (_actionType == 'key') _field('按键', 'key', hint: 'enter'),
               if (_actionType == 'http') ...[
@@ -475,15 +519,12 @@ class _ConditionDialog extends StatefulWidget {
 class _ConditionDialogState extends State<_ConditionDialog> {
   String _type = 'image';
   bool _negate = false;
+  int? _x, _y, _w, _h;
   final Map<String, TextEditingController> _fields = {
     'name': TextEditingController(),
     'hex': TextEditingController(text: '#FF0000'),
-    'x': TextEditingController(text: '0'),
-    'y': TextEditingController(text: '0'),
     'tolerance': TextEditingController(text: '40'),
     'target': TextEditingController(),
-    'w': TextEditingController(text: '0'),
-    'h': TextEditingController(text: '0'),
     'title': TextEditingController(),
     'path': TextEditingController(),
   };
@@ -508,16 +549,16 @@ class _ConditionDialogState extends State<_ConditionDialog> {
         break;
       case 'color':
         out['hex'] = _text('hex');
-        out['x'] = _int('x');
-        out['y'] = _int('y');
+        out['x'] = _x ?? 0;
+        out['y'] = _y ?? 0;
         out['tolerance'] = _int('tolerance');
         break;
       case 'ocr':
         out['target'] = _text('target');
-        out['x'] = _int('x');
-        out['y'] = _int('y');
-        out['w'] = _int('w');
-        out['h'] = _int('h');
+        out['x'] = _x ?? 0;
+        out['y'] = _y ?? 0;
+        out['w'] = _w ?? 0;
+        out['h'] = _h ?? 0;
         break;
       case 'window':
         out['title'] = _text('title');
@@ -535,6 +576,37 @@ class _ConditionDialogState extends State<_ConditionDialog> {
           SizedBox(
               width: 80, child: Text(label, style: const TextStyle(fontSize: 13))),
           Expanded(child: TextBox(controller: _fields[key])),
+        ]),
+      );
+
+  Widget _pointField(String label, int? x, int? y, ValueChanged<(int, int)> onPicked) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          SizedBox(width: 80, child: Text(label, style: const TextStyle(fontSize: 13))),
+          CoordPickerButton(
+            x: x,
+            y: y,
+            pickPoint: () => VisionService.instance.pickCapturePoint(),
+            onPoint: onPicked,
+            placeholder: '点击选取位置',
+          ),
+        ]),
+      );
+
+  Widget _areaField(String label, int? x, int? y, int? w, int? h, ValueChanged<(int, int, int, int)> onPicked) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          SizedBox(width: 80, child: Text(label, style: const TextStyle(fontSize: 13))),
+          CoordPickerButton(
+            region: true,
+            x: x,
+            y: y,
+            w: w,
+            h: h,
+            pickArea: () => VisionService.instance.pickCaptureArea(),
+            onArea: onPicked,
+            placeholder: '框选区域',
+          ),
         ]),
       );
 
@@ -579,16 +651,21 @@ class _ConditionDialogState extends State<_ConditionDialog> {
               if (_type == 'image') _field('模板名', 'name'),
               if (_type == 'color') ...[
                 _field('颜色', 'hex'),
-                _field('X', 'x'),
-                _field('Y', 'y'),
+                _pointField('位置', _x, _y, (p) => setState(() {
+                  _x = p.$1;
+                  _y = p.$2;
+                })),
                 _field('容差', 'tolerance'),
               ],
               if (_type == 'ocr') ...[
                 _field('文字', 'target'),
-                _field('X', 'x'),
-                _field('Y', 'y'),
-                _field('宽', 'w'),
-                _field('高', 'h'),
+                _areaField('区域', _x, _y, _w, _h, (sel) => setState(() {
+                  final (sx, sy, sx2, sy2) = sel;
+                  _x = sx < sx2 ? sx : sx2;
+                  _y = sy < sy2 ? sy : sy2;
+                  _w = (sx2 - sx).abs();
+                  _h = (sy2 - sy).abs();
+                })),
               ],
               if (_type == 'window') _field('标题', 'title'),
               if (_type == 'file') _field('路径', 'path'),

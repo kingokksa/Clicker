@@ -903,12 +903,6 @@ class _FloatingWindowState extends State<FloatingWindow> {
         '起点',
         config.dragStartX,
         config.dragStartY,
-        (x) => state.setClickerConfig(
-          state.clickerConfig.copyWith(dragStartX: x),
-        ),
-        (y) => state.setClickerConfig(
-          state.clickerConfig.copyWith(dragStartY: y),
-        ),
         () => _pickPosition(
           buildConfig: (s, c, x, y) => c.copyWith(dragStartX: x, dragStartY: y),
         ),
@@ -918,12 +912,6 @@ class _FloatingWindowState extends State<FloatingWindow> {
         '终点',
         config.dragEndX,
         config.dragEndY,
-        (x) => state.setClickerConfig(
-          state.clickerConfig.copyWith(dragEndX: x),
-        ),
-        (y) => state.setClickerConfig(
-          state.clickerConfig.copyWith(dragEndY: y),
-        ),
         () => _pickPosition(
           buildConfig: (s, c, x, y) => c.copyWith(dragEndX: x, dragEndY: y),
         ),
@@ -937,12 +925,6 @@ class _FloatingWindowState extends State<FloatingWindow> {
         '起点',
         config.swipeStartX,
         config.swipeStartY,
-        (x) => state.setClickerConfig(
-          state.clickerConfig.copyWith(swipeStartX: x),
-        ),
-        (y) => state.setClickerConfig(
-          state.clickerConfig.copyWith(swipeStartY: y),
-        ),
         () => _pickPosition(
           buildConfig: (s, c, x, y) => c.copyWith(
             swipeStartX: x,
@@ -955,12 +937,6 @@ class _FloatingWindowState extends State<FloatingWindow> {
         '终点',
         config.swipeEndX,
         config.swipeEndY,
-        (x) => state.setClickerConfig(
-          state.clickerConfig.copyWith(swipeEndX: x),
-        ),
-        (y) => state.setClickerConfig(
-          state.clickerConfig.copyWith(swipeEndY: y),
-        ),
         () => _pickPosition(
           buildConfig: (s, c, x, y) => c.copyWith(swipeEndX: x, swipeEndY: y),
         ),
@@ -1025,12 +1001,6 @@ class _FloatingWindowState extends State<FloatingWindow> {
             '坐标',
             config.fixedX,
             config.fixedY,
-            (x) => state.setClickerConfig(
-              state.clickerConfig.copyWith(fixedX: x),
-            ),
-            (y) => state.setClickerConfig(
-              state.clickerConfig.copyWith(fixedY: y),
-            ),
             () => _pickPosition(
               buildConfig: (s, c, x, y) => c.copyWith(fixedX: x, fixedY: y),
             ),
@@ -1048,57 +1018,62 @@ class _FloatingWindowState extends State<FloatingWindow> {
     );
   }
 
-  Widget _coordRow(
-    String label,
-    int x,
-    int y,
-    ValueChanged<int> onXChanged,
-    ValueChanged<int> onYChanged,
-    VoidCallback onPick,
-  ) {
+  Widget _coordRow(String label, int x, int y, VoidCallback onPick) {
     final resources = FluentTheme.of(context).resources;
-    final textStyle = TextStyle(
-      fontSize: 11,
-      color: resources.textFillColorSecondary,
-    );
+    final hasValue = x != 0 || y != 0;
     return Row(
       children: [
         SizedBox(
           width: 30,
-          child: Text(label, style: textStyle),
-        ),
-        Text('X', style: textStyle),
-        const SizedBox(width: 3),
-        SizedBox(
-          width: 62,
-          child: _IntField(
-            value: x,
-            min: -100000,
-            max: 100000,
-            allowNegative: true,
-            onChanged: onXChanged,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              color: resources.textFillColorSecondary,
+            ),
           ),
         ),
-        const SizedBox(width: 6),
-        Text('Y', style: textStyle),
-        const SizedBox(width: 3),
-        SizedBox(
-          width: 62,
-          child: _IntField(
-            value: y,
-            min: -100000,
-            max: 100000,
-            allowNegative: true,
-            onChanged: onYChanged,
+        Expanded(
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onPick,
+              child: Container(
+                height: 28,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  color: resources.controlFillColorDefault,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: resources.controlStrokeColorDefault,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      FluentIcons.location,
+                      size: 13,
+                      color: resources.textFillColorSecondary,
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        hasValue ? '$x, $y' : '点击选取',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: hasValue
+                              ? resources.textFillColorPrimary
+                              : resources.textFillColorSecondary,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
-        ),
-        const Spacer(),
-        _IconButton(
-          icon: FluentIcons.location,
-          tooltip: '选取坐标',
-          size: 28,
-          iconSize: 13,
-          onPressed: onPick,
         ),
       ],
     );
@@ -1652,7 +1627,6 @@ class _IntField extends StatefulWidget {
   final ValueChanged<int> onChanged;
   final double? width;
   final double height;
-  final bool allowNegative;
 
   const _IntField({
     required this.value,
@@ -1661,7 +1635,6 @@ class _IntField extends StatefulWidget {
     required this.onChanged,
     this.width,
     this.height = 28,
-    this.allowNegative = false,
   });
 
   @override
@@ -1755,9 +1728,7 @@ class _IntFieldState extends State<_IntField> {
           backgroundCursorColor: resources.controlStrokeColorDefault,
           keyboardType: TextInputType.number,
           inputFormatters: [
-            FilteringTextInputFormatter.allow(
-              widget.allowNegative ? RegExp(r'[0-9-]') : RegExp(r'[0-9]'),
-            ),
+            FilteringTextInputFormatter.digitsOnly,
           ],
           maxLines: 1,
           onSubmitted: (_) => _commit(),

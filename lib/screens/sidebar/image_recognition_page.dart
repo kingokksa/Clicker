@@ -16,6 +16,7 @@ import '../../services/vision_plugin.dart';
 import '../../services/vision_plugin_manager.dart';
 import '../../services/app_paths.dart';
 import '../../widgets/background_window_selector.dart';
+import '../../widgets/coord_picker.dart';
 import '../../widgets/debounced_text_box.dart';
 import '../../widgets/click_settings_panel.dart';
 import '../../models/click_settings.dart';
@@ -2591,14 +2592,11 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
   _TriggerConditionType _conditionType = _TriggerConditionType.colorMatch;
   _TriggerActionType _actionType = _TriggerActionType.click;
   late int _x, _y, _w, _h;
-  late final TextEditingController _xCtrl, _yCtrl, _wCtrl, _hCtrl;
-  late final TextEditingController _actionXCtrl, _actionYCtrl;
   Color? _targetColor;
   int _actionX = 0, _actionY = 0;
   String _actionKey = '';
   String _macroId = '';
   int _intervalMs = 500;
-  String _actionPosInfo = '';
   double _matchThreshold = 0.8;
   String _targetText = '';
   _TextMatchMode _textMatchMode = _TextMatchMode.fuzzy;
@@ -2651,23 +2649,6 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
       _actionX = _x + _w ~/ 2;
       _actionY = _y + _h ~/ 2;
     }
-    _xCtrl = TextEditingController(text: _x.toString());
-    _yCtrl = TextEditingController(text: _y.toString());
-    _wCtrl = TextEditingController(text: _w.toString());
-    _hCtrl = TextEditingController(text: _h.toString());
-    _actionXCtrl = TextEditingController(text: _actionX.toString());
-    _actionYCtrl = TextEditingController(text: _actionY.toString());
-  }
-
-  @override
-  void dispose() {
-    _xCtrl.dispose();
-    _yCtrl.dispose();
-    _wCtrl.dispose();
-    _hCtrl.dispose();
-    _actionXCtrl.dispose();
-    _actionYCtrl.dispose();
-    super.dispose();
   }
 
   bool get _isEditing => widget.initialTrigger != null;
@@ -2717,38 +2698,26 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
         if (_conditionType != _TriggerConditionType.elementMatch) ...[
           const SizedBox(height: 8),
           Row(children: [
-            const Text('监控区域: ', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            Expanded(child: Text('($_x, $_y) ${_w}x$_h', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: FluentTheme.of(context).resources.systemFillColorSuccess))),
-            Button(
-              onPressed: () async {
-                final sel = await VisionService.instance.pickCaptureArea();
-                if (sel != null && mounted) {
-                  final (sx, sy, sx2, sy2) = sel;
-                  setState(() {
-                    _x = sx; _y = sy; _w = sx2 - sx; _h = sy2 - sy;
-                    _xCtrl.text = _x.toString();
-                    _yCtrl.text = _y.toString();
-                    _wCtrl.text = _w.toString();
-                    _hCtrl.text = _h.toString();
-                  });
-                }
+            const Text('监控区域:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            const SizedBox(width: 10),
+            CoordPickerButton(
+              region: true,
+              x: _x,
+              y: _y,
+              w: _w,
+              h: _h,
+              pickArea: () => VisionService.instance.pickCaptureArea(),
+              onArea: (sel) {
+                final (sx, sy, sx2, sy2) = sel;
+                setState(() {
+                  _x = sx < sx2 ? sx : sx2;
+                  _y = sy < sy2 ? sy : sy2;
+                  _w = (sx2 - sx).abs();
+                  _h = (sy2 - sy).abs();
+                });
               },
-              child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(FluentIcons.edit, size: 12),
-                SizedBox(width: 4),
-                Text('重选'),
-              ]),
+              placeholder: '框选区域',
             ),
-          ]),
-          const SizedBox(height: 6),
-          Row(children: [
-            SizedBox(width: 60, child: TextBox(controller: _xCtrl, placeholder: 'X', onChanged: (v) => _x = int.tryParse(v) ?? _x)),
-            const SizedBox(width: 4),
-            SizedBox(width: 60, child: TextBox(controller: _yCtrl, placeholder: 'Y', onChanged: (v) => _y = int.tryParse(v) ?? _y)),
-            const SizedBox(width: 4),
-            SizedBox(width: 60, child: TextBox(controller: _wCtrl, placeholder: '宽', onChanged: (v) => _w = int.tryParse(v) ?? _w)),
-            const SizedBox(width: 4),
-            SizedBox(width: 60, child: TextBox(controller: _hCtrl, placeholder: '高', onChanged: (v) => _h = int.tryParse(v) ?? _h)),
           ]),
         ],
 
@@ -2917,8 +2886,6 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
               if (v == _TriggerActionType.click && _actionX == 0 && _actionY == 0) {
                 _actionX = _x + _w ~/ 2;
                 _actionY = _y + _h ~/ 2;
-                _actionXCtrl.text = _actionX.toString();
-                _actionYCtrl.text = _actionY.toString();
               }
             });
           },
@@ -2927,30 +2894,17 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
         if (_actionType == _TriggerActionType.click) ...[
           const SizedBox(height: 4),
           Row(children: [
-            if (widget.onPickActionPos != null)
-              Button(
-                onPressed: () async {
-                  final pos = await widget.onPickActionPos!();
-                  if (pos != null) {
-                    setState(() {
-                      _actionX = pos.$1;
-                      _actionY = pos.$2;
-                      _actionXCtrl.text = pos.$1.toString();
-                      _actionYCtrl.text = pos.$2.toString();
-                      _actionPosInfo = '(${pos.$1}, ${pos.$2})';
-                    });
-                  }
-                },
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(FluentIcons.map_pin, size: 12),
-                  const SizedBox(width: 4),
-                  Text(_actionPosInfo.isNotEmpty ? _actionPosInfo : '选取坐标'),
-                ]),
-              ),
-            if (widget.onPickActionPos != null) const SizedBox(width: 8),
-            SizedBox(width: 70, child: TextBox(controller: _actionXCtrl, placeholder: 'X', onChanged: (v) => _actionX = int.tryParse(v) ?? _actionX)),
-            const SizedBox(width: 6),
-            SizedBox(width: 70, child: TextBox(controller: _actionYCtrl, placeholder: 'Y', onChanged: (v) => _actionY = int.tryParse(v) ?? _actionY)),
+            CoordPickerButton(
+              x: _actionX,
+              y: _actionY,
+              enabled: widget.onPickActionPos != null,
+              pickPoint: widget.onPickActionPos,
+              onPoint: (pos) => setState(() {
+                _actionX = pos.$1;
+                _actionY = pos.$2;
+              }),
+              placeholder: '选取坐标',
+            ),
           ]),
         ] else if (_actionType == _TriggerActionType.followClicker) ...[
           const SizedBox(height: 4),

@@ -151,8 +151,6 @@ class MobileHoldTriggerPage extends StatelessWidget {
     var intervalMs = existing?.intervalMs ?? 50.0;
     var targetX = existing?.targetX ?? (screen.width * dpr / 2).round();
     var targetY = existing?.targetY ?? (screen.height * dpr / 2).round();
-    final xCtrl = TextEditingController(text: targetX.toString());
-    final yCtrl = TextEditingController(text: targetY.toString());
     final intervalCtrl =
         TextEditingController(text: intervalMs.round().toString());
 
@@ -233,50 +231,26 @@ class MobileHoldTriggerPage extends StatelessWidget {
                       style: TextStyle(
                           fontSize: 13, fontWeight: FontWeight.w600)),
                   const SizedBox(height: 6),
-                  Row(children: [
-                    Expanded(
-                      child: TextField(
-                        controller: xCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                            labelText: 'X', isDense: true),
-                        onChanged: (v) => targetX = int.tryParse(v) ?? targetX,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: yCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                            labelText: 'Y', isDense: true),
-                        onChanged: (v) => targetY = int.tryParse(v) ?? targetY,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    TextButton.icon(
-                      onPressed: () async {
-                        final picked = await Navigator.of(ctx).push<(int, int)>(
-                          MaterialPageRoute(
-                            builder: (_) => const PositionPickerOverlay(
-                                title: '选择点击位置'),
-                            fullscreenDialog: true,
-                          ),
-                        );
-                        if (picked == null) return;
-                        final px = (picked.$1 * dpr).round();
-                        final py = (picked.$2 * dpr).round();
-                        xCtrl.text = px.toString();
-                        yCtrl.text = py.toString();
-                        setDialogState(() {
-                          targetX = px;
-                          targetY = py;
-                        });
-                      },
-                      icon: const Icon(Icons.gps_fixed, size: 16),
-                      label: const Text('选点'),
-                    ),
-                  ]),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final picked = await Navigator.of(ctx).push<(int, int)>(
+                        MaterialPageRoute(
+                          builder: (_) => const PositionPickerOverlay(
+                              title: '选择点击位置'),
+                          fullscreenDialog: true,
+                        ),
+                      );
+                      if (picked == null) return;
+                      final px = (picked.$1 * dpr).round();
+                      final py = (picked.$2 * dpr).round();
+                      setDialogState(() {
+                        targetX = px;
+                        targetY = py;
+                      });
+                    },
+                    icon: const Icon(Icons.gps_fixed, size: 16),
+                    label: Text('$targetX, $targetY'),
+                  ),
                   const SizedBox(height: 12),
                   const Text('重复间隔 (ms)',
                       style: TextStyle(

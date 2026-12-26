@@ -8,6 +8,7 @@ import '../../services/app_state.dart';
 import '../../services/plugin/plugin_manager.dart';
 import '../../services/screen_overlay_service.dart';
 import '../../widgets/debounced_text_box.dart';
+import '../../widgets/coord_picker.dart';
 
 class HoldTriggerPage extends StatefulWidget {
   const HoldTriggerPage({super.key});
@@ -236,7 +237,6 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
     var listeningTrigger = false;
     var listeningRepeat = false;
     var listeningCombo = false;
-    var pickingCoords = false;
 
     showDialog(
       context: context,
@@ -444,54 +444,17 @@ class _HoldTriggerPageState extends State<HoldTriggerPage> {
                   Text('后台点击坐标', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: isDark ? const Color(0xFF9090B0) : const Color(0xFF6A6A80))),
                   const SizedBox(height: 6),
 
-                  Row(children: [
-                    SizedBox(
-                      width: 80,
-                      child: TextBox(
-                        placeholder: 'X',
-                        controller: TextEditingController(text: targetX.toString()),
-                        onChanged: (v) {
-                          final val = int.tryParse(v);
-                          if (val != null) setDialogState(() => targetX = val);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 80,
-                      child: TextBox(
-                        placeholder: 'Y',
-                        controller: TextEditingController(text: targetY.toString()),
-                        onChanged: (v) {
-                          final val = int.tryParse(v);
-                          if (val != null) setDialogState(() => targetY = val);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Button(
-                      onPressed: (bgHwnd != 0 && !pickingCoords) ? () async {
-                        setDialogState(() => pickingCoords = true);
-                        final result = await _pickCoordinates(bgHwnd);
-                        if (result != null) {
-                          setDialogState(() {
-                            targetX = result.$1;
-                            targetY = result.$2;
-                            pickingCoords = false;
-                          });
-                        } else {
-                          setDialogState(() => pickingCoords = false);
-                        }
-                      } : null,
-                      child: pickingCoords
-                        ? const SizedBox(width: 14, height: 14, child: ProgressRing(strokeWidth: 2))
-                        : Row(mainAxisSize: MainAxisSize.min, children: [
-                            const Icon(FluentIcons.map_pin, size: 14),
-                            const SizedBox(width: 4),
-                            Text('选取', style: TextStyle(fontSize: 12, color: bgHwnd != 0 ? null : (FluentTheme.of(context).resources.textFillColorDisabled))),
-                          ]),
-                    ),
-                  ]),
+                  CoordPickerButton(
+                    x: targetX == 0 && targetY == 0 ? null : targetX,
+                    y: targetX == 0 && targetY == 0 ? null : targetY,
+                    enabled: bgHwnd != 0,
+                    pickPoint: () => _pickCoordinates(bgHwnd),
+                    onPoint: (p) => setDialogState(() {
+                      targetX = p.$1;
+                      targetY = p.$2;
+                    }),
+                    placeholder: '点击目标窗口选取',
+                  ),
                 ]),
               ),
             ],

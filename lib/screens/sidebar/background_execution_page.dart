@@ -7,6 +7,7 @@ import '../../models/hotkey_config.dart';
 import '../../services/app_state.dart';
 import '../../services/screen_overlay_service.dart';
 import '../../widgets/background_window_selector.dart';
+import '../../widgets/coord_picker.dart';
 
 class BackgroundExecutionPage extends StatefulWidget {
   const BackgroundExecutionPage({super.key});
@@ -17,7 +18,6 @@ class BackgroundExecutionPage extends StatefulWidget {
 
 class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
   static const _platformChannel = MethodChannel('com.clicker.pro/platform');
-  bool _pickingCoords = false;
 
   @override
   void dispose() {
@@ -25,10 +25,9 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
     super.dispose();
   }
 
-  Future<void> _pickCoordinates(BuildContext context, AppState state) async {
+  Future<(int, int)?> _pickCoordinates(BuildContext context, AppState state) async {
     final config = state.clickerConfig;
-    if (config.targetHwnd == 0) return;
-    setState(() => _pickingCoords = true);
+    if (config.targetHwnd == 0) return null;
 
     final wasOnTop = state.alwaysOnTop;
     if (Platform.isWindows) {
@@ -39,12 +38,9 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
     }
     try { await _platformChannel.invokeMethod('setForegroundWindow', [config.targetHwnd]); } catch (_) {}
 
+    (int, int)? result;
     try {
-      final result = await ScreenOverlayService.instance.startWindowPick(config.targetHwnd);
-      if (result != null && mounted) {
-        final (x, y) = result;
-        state.setClickerConfig(config.copyWith(targetClientX: x, targetClientY: y));
-      }
+      result = await ScreenOverlayService.instance.startWindowPick(config.targetHwnd);
     } catch (_) {}
 
     if (Platform.isWindows) {
@@ -53,8 +49,7 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
         await _platformChannel.invokeMethod('bringToFront');
       } catch (_) {}
     }
-
-    if (mounted) setState(() => _pickingCoords = false);
+    return result;
   }
 
 
@@ -101,42 +96,19 @@ class _BackgroundExecutionPageState extends State<BackgroundExecutionPage> {
 
           _labelRow('连点坐标（相对目标窗口客户区）', isDark),
           const SizedBox(height: 6),
-          Row(children: [
-            SizedBox(
-              width: 100,
-              child: TextBox(
-                placeholder: 'X',
-                controller: TextEditingController(text: config.targetClientX.toString()),
-                onChanged: (v) {
-                  final val = int.tryParse(v);
-                  if (val != null) state.setClickerConfig(config.copyWith(targetClientX: val));
-                },
+          CoordPickerButton(
+            x: config.targetClientX,
+            y: config.targetClientY,
+            enabled: config.targetHwnd != 0,
+            pickPoint: () => _pickCoordinates(context, state),
+            onPoint: (p) => state.setClickerConfig(
+              state.clickerConfig.copyWith(
+                targetClientX: p.$1,
+                targetClientY: p.$2,
               ),
             ),
-            const SizedBox(width: 10),
-            SizedBox(
-              width: 100,
-              child: TextBox(
-                placeholder: 'Y',
-                controller: TextEditingController(text: config.targetClientY.toString()),
-                onChanged: (v) {
-                  final val = int.tryParse(v);
-                  if (val != null) state.setClickerConfig(config.copyWith(targetClientY: val));
-                },
-              ),
-            ),
-            const SizedBox(width: 10),
-            Button(
-              onPressed: (config.targetHwnd != 0 && !_pickingCoords) ? () => _pickCoordinates(context, state) : null,
-              child: _pickingCoords
-                ? const SizedBox(width: 14, height: 14, child: ProgressRing(strokeWidth: 2))
-                : Row(mainAxisSize: MainAxisSize.min, children: [
-                    const Icon(FluentIcons.map_pin, size: 14),
-                    const SizedBox(width: 4),
-                    Text('选取', style: TextStyle(fontSize: 12, color: config.targetHwnd != 0 ? null : (FluentTheme.of(context).resources.textFillColorDisabled))),
-                  ]),
-            ),
-          ]),
+            placeholder: '点击目标窗口选取',
+          ),
 
           const Divider(style: DividerThemeData(horizontalMargin: EdgeInsets.zero)),
 

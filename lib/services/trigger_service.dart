@@ -149,6 +149,7 @@ class TriggerService extends ChangeNotifier {
 
   static const String storageKey = 'trigger_rules';
   static const String _legacyVisionKey = 'img_rec_triggers';
+  static const String _legacyVisionBackupKey = 'img_rec_triggers_backup';
 
   final List<TriggerRule> rules = [];
   final ConditionEvaluator _evaluator = ConditionEvaluator();
@@ -241,16 +242,25 @@ class TriggerService extends ChangeNotifier {
         final map = item.cast<String, dynamic>();
         final id = map['id'] as String? ?? '';
         if (id.isEmpty || existing.contains(id)) continue;
+        existing.add(id);
+        final tx = (map['x'] as num?)?.toInt() ?? 0;
+        final ty = (map['y'] as num?)?.toInt() ?? 0;
+        final tw = (map['w'] as num?)?.toInt() ?? 100;
+        final th = (map['h'] as num?)?.toInt() ?? 100;
+        final rawAx = (map['actionX'] as num?)?.toInt() ?? 0;
+        final rawAy = (map['actionY'] as num?)?.toInt() ?? 0;
+        final ax = rawAx == 0 && rawAy == 0 ? tx + tw ~/ 2 : rawAx;
+        final ay = rawAx == 0 && rawAy == 0 ? ty + th ~/ 2 : rawAy;
         rules.add(TriggerRule(
           id: id,
           name: map['name'] as String? ?? '视觉触发',
           enabled: map['enabled'] as bool? ?? true,
           triggerType: map['conditionType'] as String? ?? 'colorMatch',
           trigger: {
-            'x': map['x'] ?? 0,
-            'y': map['y'] ?? 0,
-            'w': map['w'] ?? 100,
-            'h': map['h'] ?? 100,
+            'x': tx,
+            'y': ty,
+            'w': tw,
+            'h': th,
             if (map['targetColor'] != null) 'targetColor': map['targetColor'],
             'threshold': map['matchThreshold'] ?? 0.8,
             'text': map['targetText'] ?? '',
@@ -265,8 +275,8 @@ class TriggerService extends ChangeNotifier {
           },
           actionType: map['actionType'] as String? ?? 'click',
           action: {
-            'x': map['actionX'] ?? 0,
-            'y': map['actionY'] ?? 0,
+            'x': ax,
+            'y': ay,
             'key': map['actionKey'] ?? '',
             'macroId': map['macroId'] ?? '',
             if (map['clickSettings'] != null) 'clickSettings': map['clickSettings'],
@@ -277,9 +287,10 @@ class TriggerService extends ChangeNotifier {
         ));
         added++;
       }
+      if (added > 0) await persist();
+      await LocalStorage.instance.setString(_legacyVisionBackupKey, legacy);
+      await LocalStorage.instance.remove(_legacyVisionKey);
       if (added > 0) {
-        await persist();
-        LocalStorage.instance.remove(_legacyVisionKey);
         AppLogger.instance.log('TriggerService', '迁移视觉触发 $added 条');
       }
     } catch (_) {}
