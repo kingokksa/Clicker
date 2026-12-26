@@ -198,6 +198,7 @@ class VisionService {
     int maxResults = 1,
     List<double>? scales,
     String? pluginId,
+    bool showOverlay = true,
   }) async {
     final limit = maxResults < 1 ? 1 : maxResults;
     final effectiveScales = scales ?? defaultScales;
@@ -231,7 +232,7 @@ class VisionService {
           out.add(MatchResult(x: r.x, y: r.y, width: r.width, height: r.height, score: r.score));
           if (out.length >= limit) break;
         }
-        VisionOverlayService.instance.showMatches(out);
+        if (showOverlay) VisionOverlayService.instance.showMatches(out);
         return out;
       } catch (e) {
         debugPrint('[findImage] plugin异常: $e');
@@ -242,6 +243,7 @@ class VisionService {
       regionX, regionY, regionW, regionH, template, threshold,
       maxResults: limit,
       scales: effectiveScales,
+      showOverlay: showOverlay,
     );
   }
 
@@ -253,6 +255,7 @@ class VisionService {
     required TemplateData template,
     double threshold = 0.8,
     String? pluginId,
+    bool showOverlay = true,
   }) async {
     final all = await findImageAll(
       regionX: regionX,
@@ -263,6 +266,7 @@ class VisionService {
       threshold: threshold,
       maxResults: 1,
       pluginId: pluginId,
+      showOverlay: showOverlay,
     );
     return all.isEmpty ? null : all.first;
   }
@@ -272,6 +276,7 @@ class VisionService {
     TemplateData template, double threshold, {
     int maxResults = 1,
     List<double>? scales,
+    bool showOverlay = true,
   }) async {
     final tplKey = _templateKeyOf(template);
 
@@ -332,7 +337,7 @@ class VisionService {
       ));
     }
     lastBestScore = (best != null && best >= 0) ? best : null;
-    VisionOverlayService.instance.showMatches(out);
+    if (showOverlay) VisionOverlayService.instance.showMatches(out);
     return out;
   }
 

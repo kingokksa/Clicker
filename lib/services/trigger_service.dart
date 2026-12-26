@@ -19,6 +19,7 @@ import 'platform/platform_input.dart';
 import 'platform/windows_input.dart';
 import 'screen_overlay_service.dart';
 import 'vision_plugin.dart';
+import 'vision_overlay_service.dart';
 import 'vision_plugin_manager.dart';
 import 'vision_service.dart';
 import 'window_detect_service.dart';
@@ -163,6 +164,8 @@ class TriggerService extends ChangeNotifier {
   final Map<String, DateTime> lastFired = {};
   final Map<String, DateTime> _followMissSince = {};
   final Map<String, (int, int)> _followTarget = {};
+  final Map<String, DateTime> _followStartedAt = {};
+  final Set<String> _followDurationDone = {};
   final Map<String, Color> _lastColors = {};
   final Map<String, bool> _lastState = {};
   final Map<String, String> _registeredHotkeys = {};
@@ -188,6 +191,10 @@ class TriggerService extends ChangeNotifier {
     _timer?.cancel();
     _timer = null;
     stopFollow();
+    _followStartedAt.clear();
+    _followDurationDone.clear();
+    _followMissSince.clear();
+    _followTarget.clear();
     ScreenOverlayService.instance.hideDetectionBoxes();
     notifyListeners();
   }
@@ -326,7 +333,13 @@ class TriggerService extends ChangeNotifier {
     final rule = rules.where((r) => r.id == id).firstOrNull;
     if (rule == null || rule.enabled == enabled) return;
     rule.enabled = enabled;
-    if (!enabled && followTriggerId == id) stopFollow(id);
+    if (!enabled) {
+      if (followTriggerId == id) stopFollow(id);
+      _followDurationDone.remove(id);
+      _followStartedAt.remove(id);
+      _followMissSince.remove(id);
+      _followTarget.remove(id);
+    }
     await save();
   }
 
@@ -354,11 +367,19 @@ class TriggerService extends ChangeNotifier {
     if (followTriggerId != null && !ids.contains(followTriggerId)) {
       stopFollow();
     }
+    _followStartedAt.removeWhere((id, _) => !ids.contains(id));
+    _followDurationDone.removeWhere((id) => !ids.contains(id));
+    _followMissSince.removeWhere((id, _) => !ids.contains(id));
+    _followTarget.removeWhere((id, _) => !ids.contains(id));
     await save();
   }
 
   Future<void> remove(String id) async {
     if (followTriggerId == id) stopFollow(id);
+    _followStartedAt.remove(id);
+    _followDurationDone.remove(id);
+    _followMissSince.remove(id);
+    _followTarget.remove(id);
     rules.removeWhere((r) => r.id == id);
     lastDetection.remove(id);
     status.remove(id);
@@ -426,6 +447,10 @@ class TriggerService extends ChangeNotifier {
             stopFollow(rule.id);
             changed = true;
           }
+          _followDurationDone.remove(rule.id);
+          _followStartedAt.remove(rule.id);
+          _followMissSince.remove(rule.id);
+          _followTarget.remove(rule.id);
           continue;
         }
         if (rule.triggerType == 'hotkey') continue;
@@ -650,6 +675,7 @@ class TriggerService extends ChangeNotifier {
             regionH: h,
             template: template,
             threshold: (t['threshold'] as num?)?.toDouble() ?? 0.8,
+            showOverlay: t['showTrackingBox'] != false,
           );
           final best = _vision.lastBestScore;
           if (result == null) {
@@ -818,6 +844,7 @@ class TriggerService extends ChangeNotifier {
   }
 
   Future<void> _showOverlayBoxes(List<Map<String, dynamic>> boxes) async {
+    if (!VisionOverlayService.instance.enabled) return;
     final origin = await _vision.captureOrigin();
     if (origin.$1 != 0 || origin.$2 != 0) {
       for (final box in boxes) {
@@ -876,7 +903,16 @@ class TriggerService extends ChangeNotifier {
   }
 
   Future<void> _runFollow(TriggerRule rule) async {
+    if (_followDurationDone.contains(rule.id)) return;
     _followMissSince.remove(rule.id);
+    final durationSeconds = (rule.action['durationSeconds'] as num?)?.toInt() ?? 0;
+    final startedAt = _followStartedAt.putIfAbsent(rule.id, DateTime.now);
+    if (durationSeconds > 0 &&
+        DateTime.now().difference(startedAt) >= Duration(seconds: durationSeconds)) {
+      _followDurationDone.add(rule.id);
+      stopFollow(rule.id);
+      return;
+    }
     final det = lastDetection[rule.id];
     final x = (rule.trigger['x'] as num?)?.toInt() ?? 0;
     final y = (rule.trigger['y'] as num?)?.toInt() ?? 0;
@@ -906,7 +942,10 @@ class TriggerService extends ChangeNotifier {
   }
 
   void _handleFollowMiss(TriggerRule rule) {
-    if (followTriggerId != rule.id) return;
+    if (followTriggerId != rule.id) {
+      _followDurationDone.remove(rule.id);
+      return;
+    }
     final tolerance = (rule.action['toleranceMs'] as num?)?.toInt() ?? 800;
     final since = _followMissSince.putIfAbsent(rule.id, DateTime.now);
     final missed = DateTime.now().difference(since).inMilliseconds;
@@ -924,6 +963,7 @@ class TriggerService extends ChangeNotifier {
     followTriggerId = null;
     _followTarget.remove(owner);
     _followMissSince.remove(owner);
+    _followStartedAt.remove(owner);
     getClickService?.call()?.stop();
     status[owner] = '已停止连点';
   }
@@ -977,7 +1017,12 @@ class TriggerService extends ChangeNotifier {
             if (!(isAutoClickEnabled?.call() ?? true)) {
               status[rule.id] = '自动连点未启用';
             } else {
-              await service.start();
+              final durationSeconds = (a['durationSeconds'] as num?)?.toInt() ?? 0;
+              await service.start(
+                durationOverride: durationSeconds > 0
+                    ? Duration(seconds: durationSeconds)
+                    : null,
+              );
               status[rule.id] = service.isRunning ? '连点中' : '连点未启动';
             }
           }

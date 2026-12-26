@@ -71,6 +71,7 @@ class ClickService {
   Timer? _timer;
   Timer? _uiUpdateTimer;
   Timer? _userPauseTimer;
+  Timer? _durationTimer;
   DateTime? _startTime;
   Duration? _durationLimit;
   final Random _random = Random();
@@ -186,6 +187,8 @@ class ClickService {
     _timer = null;
     _uiUpdateTimer?.cancel();
     _uiUpdateTimer = null;
+    _durationTimer?.cancel();
+    _durationTimer = null;
     if (_status == ClickerStatus.running) {
       _status = ClickerStatus.idle;
       onStatusChanged?.call(_status, _clickCount);
@@ -296,10 +299,13 @@ class ClickService {
     }
   }
 
-  Future<void> start() async {
+  Future<void> start({Duration? durationOverride}) async {
     if (_status == ClickerStatus.running) return;
     _userPauseTimer?.cancel();
     _userPauseTimer = null;
+    _durationTimer?.cancel();
+    _durationTimer = null;
+    _durationLimit = null;
     if (_input is WindowsInput) {
       await _resolveBackgroundTarget();
     }
@@ -341,9 +347,18 @@ class ClickService {
         break;
     }
     if (hasFollowTarget) _durationLimit = null;
+    if (durationOverride != null && !hasFollowTarget) {
+      _targetCount = -1;
+      _durationLimit = durationOverride;
+    }
 
     _status = ClickerStatus.running;
     _startUiUpdateTimer();
+    if (_durationLimit != null) {
+      _durationTimer = Timer(_durationLimit!, () {
+        if (_status == ClickerStatus.running) stop();
+      });
+    }
 
     if (_input is WindowsInput && _bgRun) {
       (_input).setBackgroundMode(
@@ -930,6 +945,8 @@ class ClickService {
     _timer = null;
     _uiUpdateTimer?.cancel();
     _uiUpdateTimer = null;
+    _durationTimer?.cancel();
+    _durationTimer = null;
     _userPauseTimer?.cancel();
     _userPauseTimer = null;
 

@@ -299,6 +299,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
       actionY: intOf(a, 'y', 0),
       actionKey: a['key'] as String? ?? '',
       macroId: a['macroId'] as String? ?? '',
+      actionDurationSeconds: intOf(a, 'durationSeconds', 0),
       intervalMs: rule.intervalMs,
       showTrackingBox: t['showTrackingBox'] as bool? ?? true,
       followDeadzonePx: intOf(a, 'deadzonePx', 8),
@@ -343,6 +344,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
           'y': entry.actionY,
           'key': entry.actionKey,
           'macroId': entry.macroId,
+          'durationSeconds': entry.actionDurationSeconds,
           'clickSettings': entry.clickSettings.toJson(),
           'deadzonePx': entry.followDeadzonePx,
           'toleranceMs': entry.followToleranceMs,
@@ -376,6 +378,7 @@ class _ImageRecognitionPageState extends State<ImageRecognitionPage> {
       actionY: c.actionY,
       actionKey: c.actionKey,
       macroId: c.macroId,
+      actionDurationSeconds: c.actionDurationSeconds,
       intervalMs: c.intervalMs,
       showTrackingBox: c.showTrackingBox,
       followDeadzonePx: c.followDeadzonePx,
@@ -2498,6 +2501,7 @@ class _TriggerEntry {
   final int actionX, actionY;
   final String actionKey;
   final String macroId;
+  final int actionDurationSeconds;
   int intervalMs;
   bool showTrackingBox;
   final int followDeadzonePx;
@@ -2518,6 +2522,7 @@ class _TriggerEntry {
     this.targetElementType = '',
     this.actionX = 0, this.actionY = 0,
     this.actionKey = '', this.macroId = '',
+    this.actionDurationSeconds = 0,
     this.intervalMs = 500,
     this.showTrackingBox = true,
     this.followDeadzonePx = 8,
@@ -2544,6 +2549,7 @@ class _TriggerConfig {
   final int actionX, actionY;
   final String actionKey;
   final String macroId;
+  final int actionDurationSeconds;
   final int intervalMs;
   final bool showTrackingBox;
   final int followDeadzonePx;
@@ -2562,6 +2568,7 @@ class _TriggerConfig {
     this.targetElementType = '',
     this.actionX = 0, this.actionY = 0,
     this.actionKey = '', this.macroId = '',
+    this.actionDurationSeconds = 0,
     this.intervalMs = 500,
     this.showTrackingBox = true,
     this.followDeadzonePx = 8,
@@ -2596,6 +2603,7 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
   int _actionX = 0, _actionY = 0;
   String _actionKey = '';
   String _macroId = '';
+  int _actionDurationSeconds = 0;
   int _intervalMs = 500;
   double _matchThreshold = 0.8;
   String _targetText = '';
@@ -2632,6 +2640,7 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
       _actionX = t.actionX; _actionY = t.actionY;
       _actionKey = t.actionKey;
       _macroId = t.macroId;
+      _actionDurationSeconds = t.actionDurationSeconds;
       _intervalMs = t.intervalMs;
       _showTrackingBox = t.showTrackingBox;
       _followDeadzonePx = t.followDeadzonePx;
@@ -2652,6 +2661,26 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
   }
 
   bool get _isEditing => widget.initialTrigger != null;
+
+  Widget _actionDurationRow() {
+    return Row(children: [
+      const Text('持续时长: ', style: TextStyle(fontSize: 12)),
+      SizedBox(
+        width: 70,
+        child: DebouncedTextBox(
+          value: _actionDurationSeconds,
+          min: 0,
+          max: 86400,
+          onChanged: (v) => setState(() => _actionDurationSeconds = v),
+        ),
+      ),
+      const SizedBox(width: 6),
+      Text(
+        _actionDurationSeconds == 0 ? '秒（不限）' : '秒',
+        style: const TextStyle(fontSize: 12),
+      ),
+    ]);
+  }
 
   Widget _dialogSectionTitle(String label) {
     return Row(children: [
@@ -2767,6 +2796,15 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
             const SizedBox(width: 6),
             const Text('%', style: TextStyle(fontSize: 13)),
           ]),
+          const SizedBox(height: 6),
+          Row(children: [
+            Checkbox(
+              checked: _showTrackingBox,
+              onChanged: (v) => setState(() => _showTrackingBox = v ?? true),
+            ),
+            const SizedBox(width: 4),
+            const Text('显示匹配框', style: TextStyle(fontSize: 13)),
+          ]),
         ],
 
         if (_conditionType == _TriggerConditionType.textMatch) ...[
@@ -2866,6 +2904,14 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
             isExpanded: true,
           ),
           const SizedBox(height: 6),
+          Row(children: [
+            Checkbox(
+              checked: _showTrackingBox,
+              onChanged: (v) => setState(() => _showTrackingBox = v ?? true),
+            ),
+            const SizedBox(width: 4),
+            const Text('显示追踪框', style: TextStyle(fontSize: 13)),
+          ]),
         ],
 
         const SizedBox(height: 12),
@@ -2906,6 +2952,9 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
               placeholder: '选取坐标',
             ),
           ]),
+        ] else if (_actionType == _TriggerActionType.startClicker) ...[
+          const SizedBox(height: 4),
+          _actionDurationRow(),
         ] else if (_actionType == _TriggerActionType.followClicker) ...[
           const SizedBox(height: 4),
           Container(
@@ -2922,6 +2971,8 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
                 intervalLabel: '连点间隔',
                 onChanged: (s) => setState(() => _clickSettings = s),
               ),
+              const SizedBox(height: 10),
+              _actionDurationRow(),
               const SizedBox(height: 10),
               Row(children: [
                 const Text('落点死区: ', style: TextStyle(fontSize: 12)),
@@ -3022,6 +3073,7 @@ class _AddTriggerDialogState extends State<_AddTriggerDialog> {
           actionX: _actionX, actionY: _actionY,
           actionKey: _actionKey,
           macroId: _macroId,
+          actionDurationSeconds: _actionDurationSeconds,
           intervalMs: _intervalMs,
           showTrackingBox: _showTrackingBox,
           followDeadzonePx: _followDeadzonePx,
