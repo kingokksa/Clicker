@@ -2,6 +2,10 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <cstdlib>
+#include <string>
+#include <vector>
+
 #include "flutter_window.h"
 #include "utils.h"
 
@@ -21,8 +25,26 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
+  std::vector<std::string> dart_arguments;
+  DWORD wait_pid = 0;
+  const std::string wait_prefix = "--wait-pid=";
+  for (const auto& arg : command_line_arguments) {
+    if (arg.rfind(wait_prefix, 0) == 0) {
+      wait_pid = static_cast<DWORD>(
+          std::strtoul(arg.c_str() + wait_prefix.size(), nullptr, 10));
+    } else {
+      dart_arguments.push_back(arg);
+    }
+  }
+  if (wait_pid != 0) {
+    HANDLE previous = OpenProcess(SYNCHRONIZE, FALSE, wait_pid);
+    if (previous) {
+      WaitForSingleObject(previous, 5000);
+      CloseHandle(previous);
+    }
+  }
 
-  project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
+  project.set_dart_entrypoint_arguments(std::move(dart_arguments));
 
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);

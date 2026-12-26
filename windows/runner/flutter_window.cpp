@@ -39,6 +39,8 @@
 #define DBG_LOG(msg) ((void)0)
 #endif
 
+static constexpr UINT kQuitRequestMessage = WM_APP + 0x51;
+
 static void ClickerLog(const std::string& line) {
   OutputDebugStringA(line.c_str());
   OutputDebugStringA("\n");
@@ -4431,12 +4433,13 @@ bool FlutterWindow::OnCreate() {
           DwmExtendFrameIntoClientArea(hw, &margins);
           result->Success(flutter::EncodableValue(true));
         } else if (call.method_name() == "destroyWindow") {
-          // Immediately destroy the window and quit the application.
-          // This is faster than windowManager.destroy() which only calls PostQuitMessage.
           HWND hw = GetHandle();
-          DestroyWindow(hw);
-          PostQuitMessage(0);
           result->Success(flutter::EncodableValue(true));
+          if (hw) {
+            PostMessageW(hw, kQuitRequestMessage, 0, 0);
+          } else {
+            PostQuitMessage(0);
+          }
         } else if (call.method_name() == "maximizeWindow") {
           ShowWindow(GetHandle(), SW_MAXIMIZE);
           result->Success(flutter::EncodableValue(true));
@@ -4454,14 +4457,29 @@ bool FlutterWindow::OnCreate() {
             result->Error("FAILED", "GetModuleFileNameW failed");
             return;
           }
+          std::wstring exe_dir(exe_path);
+          const auto slash = exe_dir.find_last_of(L"\\/");
+          if (slash != std::wstring::npos) {
+            exe_dir.resize(slash);
+          } else {
+            exe_dir.clear();
+          }
+          wchar_t params[64];
+          swprintf_s(params, L"--wait-pid=%lu", GetCurrentProcessId());
           const HINSTANCE launched = ShellExecuteW(
-              nullptr, L"runas", exe_path, nullptr, nullptr, SW_SHOWNORMAL);
+              nullptr, L"runas", exe_path, params,
+              exe_dir.empty() ? nullptr : exe_dir.c_str(), SW_SHOWNORMAL);
           if (reinterpret_cast<INT_PTR>(launched) <= 32) {
             result->Error("DENIED", "runas launch failed");
             return;
           }
           result->Success(flutter::EncodableValue(true));
-          PostQuitMessage(0);
+          HWND hw = GetHandle();
+          if (hw) {
+            PostMessageW(hw, kQuitRequestMessage, 0, 0);
+          } else {
+            PostQuitMessage(0);
+          }
         } else {
           result->NotImplemented();
         }
@@ -4880,6 +4898,11 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == kQuitRequestMessage) {
+    DestroyWindow(hwnd);
+    return 0;
+  }
+
   if (g_floating_mode && message == WM_NCHITTEST) {
     return HTCLIENT;
   }
