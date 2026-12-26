@@ -21,6 +21,7 @@ import 'services/plugins/trigger_plugin.dart';
 import 'services/system_tray_service.dart';
 import 'services/app_logger.dart';
 import 'services/launch_service.dart';
+import 'services/local_storage.dart';
 
 void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,10 +31,18 @@ void main(List<String> args) async {
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     _registerBuiltinPlugins();
     await _initDesktopWindow();
-    runApp(const ClickerApp());
+    await LocalStorage.instance.init();
+    runApp(ClickerApp(
+      initialThemeMode: LocalStorage.instance.getString('theme_mode') ?? 'dark',
+      initialAccentColor: Color(LocalStorage.instance.getInt('accent_color') ?? 0xFF7C4DFF),
+    ));
   } else {
     await SystemTrayService().init();
-    runApp(const MobileClickerApp());
+    await LocalStorage.instance.init();
+    runApp(MobileClickerApp(
+      initialThemeMode: LocalStorage.instance.getString('theme_mode') ?? 'dark',
+      initialAccentColor: Color(LocalStorage.instance.getInt('accent_color') ?? 0xFF7C4DFF),
+    ));
   }
 }
 

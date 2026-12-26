@@ -301,9 +301,14 @@ class HomeScreenState extends State<HomeScreen> with WindowListener, TickerProvi
 
   Future<void> _switchToFloating() async {
     final state = context.read<AppState>();
+    await windowManager.setMinimumSize(const Size(240, 100));
+    if (!mounted) return;
     setState(() => _isFloatingMode = true);
-    windowManager.setMinimumSize(const Size(180, 60));
-    await _platformChannel.invokeMethod('switchToFloatingWindow', [state.floatingAlwaysOnTop]);
+    await _platformChannel.invokeMethod('switchToFloatingWindow', [
+      state.floatingAlwaysOnTop,
+      FloatingWindow.panelWidth.round(),
+      FloatingWindow.collapsedHeight.round(),
+    ]);
   }
 
   Future<void> _switchToMain() async {
@@ -384,7 +389,6 @@ class HomeScreenState extends State<HomeScreen> with WindowListener, TickerProvi
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Text('C', style: TextStyle(
             fontSize: 14, fontWeight: FontWeight.w700,
-            fontFamily: 'Segoe UI Variable, Segoe UI, Microsoft YaHei UI',
             color: FluentTheme.of(context).resources.textFillColorPrimary,
           )),
         ),
@@ -533,7 +537,6 @@ class _GlassTitleBar extends StatelessWidget {
             const SizedBox(width: 8),
             Text('Clicker', style: TextStyle(
               fontSize: 12, fontWeight: FontWeight.w600,
-              fontFamily: 'Segoe UI Variable, Segoe UI, Microsoft YaHei UI',
               color: FluentTheme.of(context).resources.textFillColorPrimary,
             )),
           ]),

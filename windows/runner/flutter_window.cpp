@@ -1132,9 +1132,13 @@ static bool _ocrFallbackPowerShell(const std::vector<uint8_t>& pixels, int w, in
 #ifndef DWMWA_TRANSITIONS_FORCEDISABLED
 #define DWMWA_TRANSITIONS_FORCEDISABLED 3
 #endif
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
 
 // Global pointer for low-level hooks (must be global for SetWindowsHookEx).
 static FlutterWindow* g_flutter_window_for_hooks = nullptr;
+static bool g_floating_mode = false;
 
 // ─── VK ↔ Key Name Conversion ─────────────────────────────────────────────
 
@@ -4219,26 +4223,40 @@ bool FlutterWindow::OnCreate() {
           SetForegroundWindow(hwnd);
           result->Success(flutter::EncodableValue(true));
         } else if (call.method_name() == "switchToFloatingWindow") {
-          // Batch window operations for floating mode switch — single platform call
           const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
           if (!args || args->size() < 1) {
-            result->Error("INVALID_ARGS", "Expected [alwaysOnTop]");
+            result->Error("INVALID_ARGS", "Expected [alwaysOnTop, width, height]");
             return;
           }
           const auto* aotPtr = std::get_if<bool>(&args->at(0));
           bool alwaysOnTop = aotPtr ? *aotPtr : false;
+          const int logicalW = args->size() >= 2 ? GetInt(args->at(1)) : 320;
+          const int logicalH = args->size() >= 3 ? GetInt(args->at(2)) : 124;
           HWND hw = GetHandle();
 
-          // Get DPI for scaling logical pixels to physical
           UINT dpi = GetDpiForWindow(hw);
           double scale = dpi / 96.0;
-          int w = static_cast<int>(280 * scale);
-          int h = static_cast<int>(95 * scale);
+          int w = static_cast<int>(logicalW * scale);
+          int h = static_cast<int>(logicalH * scale);
 
-          // Set minimum size via WM_GETMINMAXINFO handling
-          // (window_manager handles this, but we set size directly)
+          RECT rect = {};
+          GetWindowRect(hw, &rect);
+          HMONITOR mon = MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST);
+          MONITORINFO mi = { sizeof(mi) };
+          GetMonitorInfoW(mon, &mi);
+          int x = rect.left;
+          int y = rect.top;
+          if (x + w > mi.rcWork.right) x = mi.rcWork.right - w;
+          if (y + h > mi.rcWork.bottom) y = mi.rcWork.bottom - h;
+          if (x < mi.rcWork.left) x = mi.rcWork.left;
+          if (y < mi.rcWork.top) y = mi.rcWork.top;
+
+          g_floating_mode = true;
+          int cornerPref = 2;
+          DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref,
+                                sizeof(cornerPref));
           SetWindowPos(hw, alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
-                       0, 0, w, h, SWP_NOMOVE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                       x, y, w, h, SWP_NOACTIVATE | SWP_FRAMECHANGED);
           ShowWindow(hw, SW_SHOWNOACTIVATE);
           SetForegroundWindow(hw);
 
@@ -4253,6 +4271,10 @@ bool FlutterWindow::OnCreate() {
           const auto* aotPtr = std::get_if<bool>(&args->at(0));
           bool alwaysOnTop = aotPtr ? *aotPtr : false;
           HWND hw = GetHandle();
+          g_floating_mode = false;
+          int cornerPref = 0;
+          DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref,
+                                sizeof(cornerPref));
 
           UINT dpi = GetDpiForWindow(hw);
           double scale = dpi / 96.0;
@@ -4373,24 +4395,34 @@ bool FlutterWindow::OnCreate() {
             result->Success(flutter::EncodableValue(false));
           }
         } else if (call.method_name() == "resizeFloatingWindow") {
-          // Resize floating window: args = [width, height] in logical pixels
           const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
           if (!args || args->size() < 2) {
             result->Error("INVALID_ARGS", "Expected [width, height]");
             return;
           }
-          const auto* wPtr = std::get_if<int>(&args->at(0));
-          const auto* hPtr = std::get_if<int>(&args->at(1));
-          if (!wPtr || !hPtr) {
-            result->Error("INVALID_ARGS", "Expected int width and height");
+          const int logicalW = GetInt(args->at(0));
+          const int logicalH = GetInt(args->at(1));
+          if (logicalW <= 0 || logicalH <= 0) {
+            result->Error("INVALID_ARGS", "Expected positive width and height");
             return;
           }
           HWND hw = GetHandle();
           UINT dpi = GetDpiForWindow(hw);
           double scale = dpi / 96.0;
-          int w = static_cast<int>(*wPtr * scale);
-          int h = static_cast<int>(*hPtr * scale);
-          SetWindowPos(hw, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+          int w = static_cast<int>(logicalW * scale);
+          int h = static_cast<int>(logicalH * scale);
+          RECT rect = {};
+          GetWindowRect(hw, &rect);
+          HMONITOR mon = MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST);
+          MONITORINFO mi = { sizeof(mi) };
+          GetMonitorInfoW(mon, &mi);
+          int x = rect.left;
+          int y = rect.top;
+          if (x + w > mi.rcWork.right) x = mi.rcWork.right - w;
+          if (y + h > mi.rcWork.bottom) y = mi.rcWork.bottom - h;
+          if (x < mi.rcWork.left) x = mi.rcWork.left;
+          if (y < mi.rcWork.top) y = mi.rcWork.top;
+          SetWindowPos(hw, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
           result->Success(flutter::EncodableValue(true));
         } else if (call.method_name() == "reapplyDwmFixes") {
           // Re-apply DWM frame extension after flutter_acrylic overrides it.
@@ -4848,6 +4880,10 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (g_floating_mode && message == WM_NCHITTEST) {
+    return HTCLIENT;
+  }
+
   if (message == WM_INPUT) {
     if (g_raw_input_enabled && raw_channel_) {
       UINT size = 0;
